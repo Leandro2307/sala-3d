@@ -131,11 +131,12 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return {};
   }
   // começa o teste (primeiro comando ao jogo): o fim, ou null se já tinha começado ou acabado
-  function comecarTeste(sala, conta, ip) {
-    if (!conta) return null;
+  // ms: quanto dura (o dono escolhe no modal da lan house, config.lanhouse.testeMin); 0: teste desligado
+  function comecarTeste(sala, conta, ip, ms = TESTE_MS) {
+    if (!conta || !(ms > 0)) return null;
     const t = teste(sala, conta, ip);
     if (t.fim || t.acabou) return null;
-    const fim = Date.now() + TESTE_MS;
+    const fim = Date.now() + ms;
     for (const chave of [`${sala}|c:${conta}`, ...(ip ? [`${sala}|ip:${ip}`] : [])]) {
       testes.set(chave, { conta, fim });
       banco.salvarTeste({ chave, conta, fim }).catch((err) => console.warn('[lan] guardando teste', err.code || err.message));
@@ -743,6 +744,61 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { ok: true, conta: atual.conta, maquina: MAQUINAS[m] };
   }
 
+  // ---------------------------------------------------------- painel do dono (modal da lan house na sala)
+  // A agenda das próximas 48 h (horas seguidas da mesma conta viram uma linha), quem está pagando agora, o
+  // tempo liberado esperando a pessoa entrar, os últimos testes grátis e os preços da Stripe.
+  async function painel(sala, agora = Date.now()) {
+    const daSala = [...reservas.values()].filter((r) => r.sala === sala);
+    const horas = daSala
+      .filter((r) => r.status === 'paga' && !(r.fimCedo && r.fimCedo <= agora) && r.inicio + HORA > agora && r.inicio < agora + 48 * HORA)
+      // o liberado no meio da hora começa quando foi criado (a reserva guarda a hora cheia)
+      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: Math.max(r.inicio, r.sessao === 'cortesia' ? r.criada || 0 : 0), fim: r.fimCedo || r.inicio + HORA, liberado: r.sessao === 'cortesia', jogoNome: r.jogoNome || null }))
+      .sort((a, b) => a.maquina.localeCompare(b.maquina) || a.inicio - b.inicio);
+    const agenda = [];
+    for (const h of horas) {
+      const u = agenda.at(-1);
+      if (u && u.maquina === h.maquina && u.conta === h.conta && u.fim === h.inicio && u.liberado === h.liberado) u.fim = h.fim;
+      else agenda.push({ ...h });
+    }
+    agenda.sort((a, b) => a.inicio - b.inicio);
+    const pagando = daSala.filter((r) => r.status === 'pendente' && r.expira > agora)
+      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: r.inicio }));
+    const esperando = daSala.filter((r) => r.status === 'aguardando')
+      .map((r) => ({ id: r.id, maquina: maquinaDe(r.maquina), conta: r.conta, ateNovo: r.sessao === ATE_NOVO, minutos: r.sessao === ATE_NOVO ? 0 : Math.round(r.expira / 60_000), jogoNome: r.jogoNome || null }));
+    const prefixo = `${sala}|c:`;
+    const testesRecentes = [...testes.entries()].filter(([k]) => k.startsWith(prefixo))
+      .map(([, t]) => ({ conta: t.conta, fim: t.fim, correndo: t.fim > agora }))
+      .sort((a, b) => b.fim - a.fim).slice(0, 12);
+    const valor = async (produto) => {
+      if (!CHAVE) return null;
+      try {
+        const p = await lerPreco(produto);
+        return { valor: p.valor, moeda: p.moeda };
+      } catch { return null; }
+    };
+    return { agenda, pagando, esperando, testes: testesRecentes, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+  }
+
+  // o dono desfaz um tempo liberado que ainda não começou (a pessoa não entrou)
+  async function cancelarEsperando(sala, id) {
+    const r = reservas.get(String(id || ''));
+    if (!r || r.sala !== sala || r.status !== 'aguardando') return { ok: false, erro: 'Esse tempo liberado já começou ou não existe mais.' };
+    await mudarStatus([r], 'usada');
+    return { ok: true, conta: r.conta, maquina: MAQUINAS[maquinaDe(r.maquina)] };
+  }
+
+  // o dono dá outro teste grátis a uma conta: some a marca da conta e a do IP de onde ela testou
+  async function novoTeste(sala, conta) {
+    const nome = limparNome(conta);
+    if (!nomeValido(nome)) return { ok: false, erro: 'Nome de conta inválido.' };
+    const chaves = [...testes.entries()].filter(([k, t]) => k.startsWith(`${sala}|`) && t.conta === nome).map(([k]) => k);
+    if (!chaves.length) return { ok: false, erro: `${nome} ainda não usou o teste grátis.` };
+    for (const k of chaves) testes.delete(k);
+    await banco.apagarTestes(chaves);
+    console.log(`[lan] ${sala}: outro teste grátis para ${nome}`);
+    return { ok: true, conta: nome };
+  }
+
   // Entrou alguém que ainda tem o teste grátis (nunca usou, nem pela conta nem pelo IP): o liberado "até
   // alguém novo entrar" de outra conta acaba nas máquinas desta sala, e a pessoa nova testa. Devolve as
   // máquinas que pararam ('pc', 'ps5').
@@ -758,5 +814,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

@@ -615,18 +615,23 @@ const configPadrao = () => ({
   listada: true, // aparece na lista de salas ao vivo do saguão
   logo: '', // logo da empresa (data URL)
   paginas: {}, // página fixa por tela: { "ti:4": "https://..." } (ver chaveDaTela em escritorio.js)
-  lanhouse: { ligada: false, abre: 8, fecha: 24 }, // aluguel por hora (lanhouse.js): horas de Brasília
+  lanhouse: { ligada: false, abre: 8, fecha: 24, testeMin: 2 }, // aluguel por hora (lanhouse.js): horas de Brasília; testeMin: o teste grátis (0 desliga)
 });
 
-// lan house: ligada ou não e de que hora a que hora dá para reservar
+// lan house: ligada ou não, de que hora a que hora dá para reservar e quantos minutos tem o teste grátis
+// (0 a TESTE_MAX_MIN; 0 desliga: ninguém joga de graça), que o dono muda no modal da lan house
+const TESTE_MAX_MIN = 30;
 function limparLanhouse(raw, base) {
   const l = obj(raw);
   const b = base || configPadrao().lanhouse;
   const hora = (v, min, max, padrao) => (Number.isInteger(v) && v >= min && v <= max ? v : padrao);
   const abre = hora(l.abre, 0, 23, b.abre);
   const fecha = hora(l.fecha, 1, 24, b.fecha);
-  return { ligada: typeof l.ligada === 'boolean' ? l.ligada : !!b.ligada, abre, fecha: fecha > abre ? fecha : Math.min(24, abre + 1) };
+  const testeMin = hora(l.testeMin, 0, TESTE_MAX_MIN, Number.isInteger(b.testeMin) ? b.testeMin : 2);
+  return { ligada: typeof l.ligada === 'boolean' ? l.ligada : !!b.ligada, abre, fecha: fecha > abre ? fecha : Math.min(24, abre + 1), testeMin };
 }
+// os minutos do teste grátis desta sala (salas antigas, sem o campo: os 2 de sempre)
+const testeMinDe = (room) => (Number.isInteger(room.config?.lanhouse?.testeMin) ? room.config.lanhouse.testeMin : 2);
 
 // Páginas fixas: só endereço http(s), em chave de tela válida, até 24 telas
 function limparPaginas(raw) {
@@ -909,9 +914,11 @@ function estadoLan(room) {
   // usou o seu (pela conta ou pelo IP) e não joga mais de graça
   e.teste = {};
   e.semTeste = [];
+  e.testeMin = testeMinDe(room);
   for (const u of room.users.values()) {
-    // TV sem conta: não joga de graça (o teste é por conta); quem compartilha também a barra
-    if (!u.conta) {
+    // TV sem conta: não joga de graça (o teste é por conta); quem compartilha também a barra. Teste
+    // desligado pelo dono: ninguém tem (a página abre o aluguel direto)
+    if (!u.conta || !e.testeMin) {
       e.semTeste.push(u.id);
       continue;
     }
@@ -983,6 +990,7 @@ function podeJogarLan(room, user, donoDaTela, tela) {
   if (tm) return !!user.conta && user.conta === tm.conta;
   const fila = contasDaFila(room, m);
   if (fila && !fila.includes(user.conta)) return false;
+  if (!testeMinDe(room)) return false; // teste grátis desligado pelo dono
   return !!user.conta && !lan.teste(room.id, user.conta, user.ip).acabou;
 }
 // lan house: a pessoa entrou na sala (ou na conta): o tempo que o dono liberou para ela começa a contar agora
@@ -1006,7 +1014,7 @@ function comecarTesteLan(room, user, tela) {
   if (testeNaMaquina(room, m)) return; // outra pessoa já está no teste desta máquina (a própria já começou)
   const fila = contasDaFila(room, m);
   if (fila && !fila.includes(user.conta)) return;
-  const fim = lan.comecarTeste(room.id, user.conta, user.ip);
+  const fim = lan.comecarTeste(room.id, user.conta, user.ip, testeMinDe(room) * 60_000);
   if (!fim) return;
   (room.lanTesteMaq ??= {})[m] = { conta: user.conta, fim };
   filaDe(room).comecouTeste(m, user.conta, fim);
@@ -1837,7 +1845,7 @@ function attachSockets(io) {
     // da casa (marca '/tela liberar' logo ao entrar) nem o dono (o passe dele vai sozinho ao entrar).
     function verNovoLan() {
       setTimeout(async () => {
-        if (!room?.config?.lanhouse?.ligada || !user?.conta || !socket.connected || dono || socket.data.tela || user.shares.size) return;
+        if (!room?.config?.lanhouse?.ligada || !testeMinDe(room) || !user?.conta || !socket.connected || dono || socket.data.tela || user.shares.size) return;
         try {
           const paradas = await lan.chegouNovo(room.id, user.conta, user.ip);
           if (!paradas.length) return;
@@ -2063,6 +2071,79 @@ function attachSockets(io) {
       } catch (err) {
         console.warn('[lan] encerrar', err.message);
         r({ ok: false, erro: 'Não deu para encerrar agora. Tente de novo.' });
+      }
+    });
+
+    // ---------------------------------------------------------- modal da lan house (só o dono)
+    // liga/desliga, horário e minutos do teste grátis: vale na hora, sem o "Salvar para todos" da Empresa
+    socket.on('lan-config', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala muda a lan house.' });
+      const antes = room.config;
+      room.config = { ...antes, lanhouse: limparLanhouse(msg, antes.lanhouse) };
+      try {
+        await guardarSala(room);
+      } catch (err) {
+        room.config = antes;
+        console.warn('[banco] salvando a lan house', err.code || err.message);
+        return r({ ok: false, erro: 'Não deu para guardar agora. Tente de novo.' });
+      }
+      r({ ok: true, lanhouse: room.config.lanhouse });
+      io.to(room.id).emit('sala', { ...salaPublica(room), por: user.name });
+      avisarLan(room, true);
+      lobbyMudou();
+    });
+    // o que o modal mostra além do estado de todos ('lan'): agenda, pagando, liberados esperando, testes, preços
+    // e as contas na sala agora (para o "Liberar")
+    socket.on('lan-painel', async (_msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala vê isso.' });
+      try {
+        const p = await lan.painel(room.id);
+        if (!room) return r({ ok: false });
+        const naSala = [...new Set([...room.users.values()].filter((u) => u.conta && !u.oculto && !u.tv).map((u) => u.conta))].sort();
+        r({ ok: true, ...p, naSala, testeMax: TESTE_MAX_MIN });
+      } catch (err) {
+        console.warn('[lan] painel', err.message);
+        r({ ok: false, erro: 'Não deu para carregar agora.' });
+      }
+    });
+    // tirar alguém da fila de uma máquina
+    socket.on('lan-fila-tirar', (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala mexe na fila.' });
+      const { maquina, conta } = obj(msg);
+      if (!lan.MAQUINAS.includes(maquina) || typeof conta !== 'string') return r({ ok: false });
+      const saiu = filaDe(room).sair(maquina, conta);
+      vigiarFilaLan(room);
+      avisarLan(room, true);
+      r(saiu ? { ok: true } : { ok: false, erro: 'Essa conta não está mais na fila.' });
+    });
+    // desfazer um tempo liberado que ainda não começou
+    socket.on('lan-cancelar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala desfaz isso.' });
+      try {
+        r(await lan.cancelarEsperando(room.id, obj(msg).id));
+      } catch (err) {
+        console.warn('[lan] cancelar liberado', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
+      }
+    });
+    // dar outro teste grátis a uma conta (ela já usou o seu)
+    socket.on('lan-novo-teste', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala dá outro teste.' });
+      try {
+        const res = await lan.novoTeste(room.id, obj(msg).conta);
+        if (res.ok) {
+          for (const m of lan.MAQUINAS) if (room.lanTesteMaq?.[m]?.conta === res.conta) delete room.lanTesteMaq[m];
+          avisarLan(room, true);
+        }
+        r(res);
+      } catch (err) {
+        console.warn('[lan] outro teste', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
       }
     });
 

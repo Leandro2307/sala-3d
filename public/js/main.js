@@ -9,6 +9,7 @@ import { PcJogos } from './pc-jogos.js';
 import { Ps5Nativo, temPs5Nativo } from './ps5-nativo.js';
 import { Dublagem } from './voz-universal.js';
 import { precisaOferecer, oferecerAluguel } from './oferta-aluguel.js';
+import { LanAdmin } from './lan-admin.js';
 import { PcDireto, temPcDireto } from './pc-direto.js';
 import { Diretas } from './diretas.js';
 import { Ps5Touchpad, temTouchpadHid } from './ps5-touchpad.js';
@@ -395,6 +396,17 @@ const state = {
   speaking: false,
 };
 let socket = null;
+// a lan house do dono: o botão ao lado do Menu e o modal (lan-admin.js); as funções leem o estado na hora
+const lanAdmin = new LanAdmin({
+  socket: () => socket,
+  sala: () => state.sala,
+  lan: () => state.lan,
+  agora: () => Date.now() + lanDif,
+  room: () => state.room,
+  toast: (...a) => toast(...a),
+  abrirAluguel: () => abrirAluguel(),
+});
+$('#btn-lan').addEventListener('click', () => (lanAdmin.aberto ? lanAdmin.fechar() : lanAdmin.abrir()));
 let rtc = null;
 let tv = null; // player do telão (MediaSync)
 let analyser = null;
@@ -1781,7 +1793,7 @@ function bindSocket() {
   // chegou alguém novo: o liberado "até alguém novo" acabou e a pessoa nova testa
   socket.on('lan-novo', (m) => {
     const maqs = (m?.maquinas || []).map((x) => MAQUINAS_LAN[x]).filter(Boolean).join(' e ');
-    if (m?.id === state.selfId) toast(`Pode testar: ${maqs} livre para os seus 2 minutos grátis.`, 'success', 8000);
+    if (m?.id === state.selfId) toast(`Pode testar: ${maqs} livre para os seus ${minTeste()} min grátis.`, 'success', 8000);
     else if ((m?.maquinas || []).some((x) => lanEraAberta.has(x))) toast(`${m.nome} chegou para testar: o seu tempo liberado no ${maqs} acabou.`, 'info', 10000);
   });
   socket.on('sala', (cfg) => {
@@ -5253,7 +5265,7 @@ async function acabouVezAssistindo(m, conta) {
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
   const nome = { pc: 'PC', ps5: 'PS5' }[m];
   const temTeste = !state.lan?.semTeste?.includes(state.selfId);
-  toast(`A vez de ${conta || 'quem jogava'} no ${nome} acabou: o ${nome} está livre.${temTeste ? ' Use seus 2 min grátis ou alugue para jogar.' : ' Alugue para jogar agora.'}`, 'info', 10000);
+  toast(`A vez de ${conta || 'quem jogava'} no ${nome} acabou: o ${nome} está livre.${temTeste ? ` Use seus ${minTeste()} min grátis ou alugue para jogar.` : ' Alugue para jogar agora.'}`, 'info', 10000);
   if (!state.lan || !lanLivre(m) || testeDeOutroLan(m, state.selfId) || !$('#lan-modal').hidden) return; // alguém pegou nesse meio-tempo, ou já está aberto
   abrirAluguel({ maquina: m, agora: true }); // o "Jogar agora" do aluguel: começa no minuto seguinte
 }
@@ -5714,8 +5726,11 @@ function aplicarSala(cfg) {
 }
 
 function renderSala() {
-  // o botão dos jogos do PC é só do dono
+  // o botão dos jogos do PC e o da lan house são só do dono
   $('#btn-pc-jogos').hidden = !state.donoDaSala;
+  $('#btn-lan').hidden = !state.donoDaSala;
+  if (!state.donoDaSala && lanAdmin.aberto) lanAdmin.fechar();
+  lanAdmin.atualizar();
   const cfg = state.sala;
   if (!cfg) return;
   const amb = modoEscritorio()
@@ -5757,10 +5772,6 @@ function preencherConfig(forcar = false) {
   f.aviso.value = cfg.aviso || '';
   f.privacidade.checked = cfg.privacidade !== false;
   f.listada.checked = cfg.listada !== false;
-  const lanCfg = cfg.lanhouse || { ligada: false, abre: 8, fecha: 24 };
-  f.lanLigada.checked = !!lanCfg.ligada;
-  f.lanAbre.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === lanCfg.abre ? ' selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
-  f.lanFecha.innerHTML = Array.from({ length: 24 }, (_, i) => i + 1).map((h) => `<option value="${h}"${h === lanCfg.fecha ? ' selected' : ''}>${h === 24 ? '00:00 (meia-noite)' : `${String(h).padStart(2, '0')}:00`}</option>`).join('');
   $('#sala-mapas').innerHTML = Object.entries(MAPAS).map(([id, m]) => `<label class="modulo mapa-op" style="--c:${m.cor}">
       <input type="radio" name="mapa" value="${id}"${(cfg.mapa || MAPA_DA_PAGINA) === id ? ' checked' : ''}>
       <b>${m.nome}</b><small>${m.desc}</small>
@@ -6276,6 +6287,8 @@ function entrarLan() {
   });
 }
 const MAQUINAS_LAN = { pc: 'PC', ps5: 'PS5' };
+// os minutos do teste grátis que o dono escolheu (modal da lan house; os 2 de sempre sem o campo)
+const minTeste = () => state.lan?.testeMin ?? 2;
 // a tela do PS5 direto é o PS5; o resto (janela, tela inteira, aba) é o PC
 const maquinaDaTela = (sh) => (sh?.ps5 || sh?.superficie === 'ps5' || sh?.titulo === 'PS5' ? 'ps5' : 'pc');
 const idsDaVez = (m) => state.lan?.[m]?.ids || [];
@@ -6393,7 +6406,7 @@ function textoVezLan(m) {
       return { texto: `Teste grátis no ${MAQUINAS_LAN[m]} · faltam ${t.texto}`, minha: true, acabando: t.s <= 30, s: t.s, teste: true };
     }
     if (semTesteLan(state.selfId)) return { texto: `${MAQUINAS_LAN[m]} livre · alugue para jogar`, livre: true };
-    return { texto: `${MAQUINAS_LAN[m]} livre · 2 min grátis`, livre: true };
+    return { texto: `${MAQUINAS_LAN[m]} livre · ${minTeste()} min grátis`, livre: true };
   }
   const minha = idsDaVez(m).includes(state.selfId);
   // liberado até alguém novo entrar: sem fim
@@ -6476,13 +6489,13 @@ function aplicarLan(e) {
   // o meu teste grátis: começou (primeiro comando ao jogo) ou acabou (abre o aluguel)
   const fimTeste = state.lan?.teste?.[state.selfId] || null;
   if (fimTeste && !meuTesteLan) {
-    toast('Teste grátis: você tem 2 minutos para jogar. Depois, para continuar, é só alugar o PC ou o PS5.', 'info', 7000);
+    toast(`Teste grátis: você tem ${minTeste()} min para jogar. Depois, para continuar, é só alugar o PC ou o PS5.`, 'info', 7000);
     diagJogo.marcar('lan: teste grátis começou', { faltaS: faltaLan(fimTeste).s });
   }
   if (meuTesteLan && !fimTeste && semTesteLan(state.selfId)) {
     diagJogo.marcar('lan: teste grátis acabou, abrindo o aluguel', { jogando: !!controle.jogo });
     pediuAluguelEm = Date.now();
-    toast('Seu teste grátis de 2 minutos acabou. Para continuar jogando, alugue o PC ou o PS5.', 'warn', 10000);
+    toast(`Seu teste grátis de ${minTeste()} min acabou. Para continuar jogando, alugue o PC ou o PS5.`, 'warn', 10000);
     tirarDoJogoLan();
     abrirAluguel();
   }
@@ -6491,6 +6504,7 @@ function aplicarLan(e) {
   mostrarVezLan();
   conferirSomSemDublagem();
   updateFocusCtrl(); // alugou ou acabou a vez: o "Modo jogo" vira "Tela cheia" para quem só assiste (e volta)
+  lanAdmin.atualizar(); // o modal da lan house do dono (quem joga, a fila)
 }
 // o botão "Alugar PC ou PS5" no topo, à esquerda: só com a lan house ligada (o começo e o fim da
 // vez de cada um chegam como aviso, ver aplicarLan)
@@ -6510,48 +6524,6 @@ function fecharAluguel() {
   $('#lan-modal').hidden = true;
   $('#lan-frame').src = 'about:blank';
 }
-// dono: libera tempo de graça para uma conta (sem Stripe); começa a contar quando a pessoa entra
-$('#lan-liberar').addEventListener('click', () => {
-  const f = $('#sala-config').elements;
-  const conta = f.lanLiberarConta.value.trim();
-  if (!conta) return toast('Escreva o nome da conta.', 'error');
-  // "2m": teste de 2 minutos (a vez começa e acaba sem esperar a hora cheia)
-  // "novo": sem fim, até entrar alguém que ainda tem o teste grátis (lanhouse.js chegouNovo)
-  const v = f.lanLiberarHoras.value;
-  const ateNovo = v === 'novo';
-  const minutos = /m$/.test(v) ? parseInt(v, 10) : 0;
-  const maquina = f.lanLiberarMaquina.value;
-  const jogo = maquina === 'pc' ? f.lanLiberarJogo.value : '';
-  socket.emit('lan-liberar', { conta, maquina, horas: minutos || ateNovo ? 0 : Number(v), minutos, jogo, ateNovo }, (r) => {
-    if (!r?.ok) return toast(r?.erro || 'Não deu para liberar.', 'error');
-    const comJogo = r.jogoNome ? `, com ${r.jogoNome}` : '';
-    if (r.ateNovo) return toast(`${r.maquina} liberado para ${r.conta}${comJogo} até alguém novo entrar para testar. ${r.comecou ? 'Já está na sala: começou agora.' : 'Começa quando a pessoa entrar.'}`, 'success', 8000);
-    const t = r.minutosTotal;
-    const tempo = t % 60 ? `${t} minutos` : `${t / 60} hora${t > 60 ? 's' : ''}`;
-    // o tempo só começa a contar quando a pessoa entra (lanhouse.js comecarLiberadas)
-    toast(`${r.maquina} liberado para ${r.conta}: ${tempo}${comJogo}. ${r.comecou ? 'Já está na sala: começou agora.' : 'Começa a contar quando a pessoa entrar.'}`, 'success', 7000);
-  });
-});
-// a lista de jogos do PC da casa no "Jogo (PC)" do Liberar: carrega ao abrir a lista
-async function carregarJogosLiberar() {
-  const sel = $('#sala-config').elements.lanLiberarJogo;
-  try {
-    const r = await fetch('/lan/jogos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sala: state.room }) }).then((x) => x.json());
-    const antes = sel.value;
-    sel.innerHTML = '<option value="">Nenhum: só a tela do PC</option>'
-      + (r.jogos || []).map((j) => `<option value="${esc(j.id)}">${esc(j.nome)}</option>`).join('');
-    sel.value = antes;
-  } catch { /* fica a lista que já tinha */ }
-}
-$('#sala-config').elements.lanLiberarJogo.addEventListener('focus', carregarJogosLiberar);
-// dono: encerra a vez de agora na máquina escolhida acima (a máquina fica livre e sai da sala)
-$('#lan-encerrar').addEventListener('click', () => {
-  const f = $('#sala-config').elements;
-  socket.emit('lan-encerrar', { maquina: f.lanLiberarMaquina.value }, (r) => {
-    if (!r?.ok) return toast(r?.erro || 'Não deu para encerrar.', 'error');
-    toast(`Vez de ${r.conta} no ${r.maquina} encerrada: a máquina ficou livre.`, 'success');
-  });
-});
 $('#lan-reservar').addEventListener('click', abrirAluguel);
 $('#lan-modal-fechar').addEventListener('click', fecharAluguel);
 // o lan.html avisa a altura do conteúdo: a janela cresce e encolhe junto (passou do limite, rola por dentro)
@@ -6739,11 +6711,7 @@ $('#sala-config').addEventListener('submit', (e) => {
     ...(logoNovo !== undefined ? { logo: logoNovo } : {}),
     privacidade: form.elements.privacidade.checked,
     listada: form.elements.listada.checked,
-    lanhouse: {
-      ligada: form.elements.lanLigada.checked,
-      abre: Number(form.elements.lanAbre.value),
-      fecha: Number(form.elements.lanFecha.value),
-    },
+    // a lan house não vai daqui: tem o modal dela (lan-admin.js, 'lan-config'); sem o campo, o servidor mantém
   };
   socket.emit('sala-config', cfg, (r) => {
     if (!r?.ok) return toast(r?.erro || 'Não deu para salvar.', 'error');

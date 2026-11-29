@@ -5014,3 +5014,189 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
   100% { opacity: 0; transform: translateX(-50%) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) { #jogo-modo-aviso { animation: none; } }
+
+/* ============================================================ lan house do dono (lan-admin.js) */
+#lan-dot { background: var(--warn); }
+.lanadm-card {
+  width: min(760px, 100%);
+  grid-template-rows: auto auto 1fr;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 60% at 0% 0%, rgba(110, 231, 200, 0.1), transparent 60%),
+    radial-gradient(90% 50% at 100% 0%, rgba(167, 139, 250, 0.1), transparent 60%),
+    var(--glass-strong);
+}
+.lanadm-head { display: flex; align-items: center; gap: 12px; padding: 18px 18px 14px 20px; }
+.lanadm-logo {
+  display: grid; place-items: center; flex: none;
+  width: 44px; height: 44px; border-radius: 14px;
+  background: linear-gradient(135deg, #6ee7c8, #a78bfa); color: #0b0d12;
+  box-shadow: 0 6px 20px rgba(110, 231, 200, 0.25);
+}
+.lanadm-card.desligada .lanadm-logo { background: rgba(255, 255, 255, 0.1); color: var(--muted); box-shadow: none; }
+.lanadm-tit { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.lanadm-tit h2 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
+.lanadm-tit small { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lanadm-liga {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, 0.04);
+  font-size: 13px; font-weight: 600;
+}
+.lanadm-card:not(.desligada) .lanadm-liga { border-color: rgba(110, 231, 200, 0.35); color: var(--accent); }
+.lanadm-abas { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.lanadm-abas button {
+  display: inline-flex; align-items: center; gap: 7px; flex: none;
+  padding: 10px 14px 12px; border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: color 150ms, border-color 150ms;
+}
+.lanadm-abas button:hover { color: var(--text); }
+.lanadm-abas button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.lanadm-corpo { min-height: 0; overflow-y: auto; padding: 18px 20px 22px; }
+.lanadm-corpo > section { display: grid; gap: 14px; align-content: start; animation: ep-entra 140ms ease both; }
+.lanadm-corpo > section[hidden] { display: none; }
+.lanadm-corpo h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14.5px; }
+
+/* números do topo da aba Agora */
+.lanadm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.lanadm-stats > div { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); }
+.lanadm-stats b { font-size: 24px; line-height: 1; letter-spacing: -0.02em; }
+.lanadm-stats b small { font-size: 14px; color: var(--muted); font-weight: 500; }
+.lanadm-stats span { font-size: 12px; color: var(--muted); }
+
+/* cartão de cada máquina */
+.lanadm-maqs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lanadm-maq {
+  --c: 143, 151, 171;
+  display: grid; gap: 10px; align-content: start;
+  padding: 14px; border: 1px solid rgba(var(--c), 0.28); border-radius: 16px;
+  background: linear-gradient(180deg, rgba(var(--c), 0.09), rgba(var(--c), 0.02) 60%);
+}
+.lanadm-maq.verde, .lanadm-pill.verde { --c: 110, 231, 200; }
+.lanadm-maq.azul, .lanadm-pill.azul { --c: 96, 165, 250; }
+.lanadm-maq.amarelo, .lanadm-pill.amarelo { --c: 251, 191, 36; }
+.lanadm-maq.roxo, .lanadm-pill.roxo { --c: 167, 139, 250; }
+.lanadm-maq.cinza, .lanadm-pill.cinza { --c: 143, 151, 171; }
+.lanadm-maq > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lanadm-maq-nome { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
+.lanadm-pill {
+  --c: 143, 151, 171;
+  display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  background: rgba(var(--c), 0.16); color: rgb(var(--c)); font-size: 12px; font-weight: 700;
+}
+.lanadm-quem { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 15px; }
+.lanadm-on, .lanadm-off { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; }
+.lanadm-on { background: rgba(110, 231, 200, 0.14); color: var(--accent); }
+.lanadm-off { background: rgba(255, 255, 255, 0.07); color: var(--muted); }
+.lanadm-tempo { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.lanadm-tempo b { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.lanadm-barra { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.lanadm-barra i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, rgb(var(--c)), rgba(var(--c), 0.6)); transition: width 900ms linear; }
+.lanadm-acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.lanadm-acoes .secondary.small { display: inline-flex; align-items: center; gap: 5px; height: 32px; }
+.secondary.small.perigo { color: #ff8a8e; border-color: rgba(242, 85, 90, 0.35); }
+.secondary.small.perigo:hover { background: rgba(242, 85, 90, 0.14); }
+.secondary.small.perigo.certeza { background: var(--danger); color: #fff; border-color: var(--danger); animation: lanadm-pulsa 900ms ease infinite alternate; }
+@keyframes lanadm-pulsa { to { box-shadow: 0 0 0 4px rgba(242, 85, 90, 0.25); } }
+.lanadm-sub { display: grid; gap: 6px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.lanadm-sub > span:first-child { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.lanadm-sub.largo { padding-top: 14px; }
+.lanadm-fila { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.lanadm-fila li, .lanadm-lista li {
+  display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 8px;
+  border-radius: 10px; background: rgba(255, 255, 255, 0.04); font-size: 13.5px;
+}
+.lanadm-pos { flex: none; width: 26px; color: var(--muted); font-weight: 700; font-size: 12px; }
+.lanadm-nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lanadm-nome em { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: rgba(251, 191, 36, 0.16); color: var(--warn); }
+.lanadm-nome small { color: var(--muted); }
+.icon-btn.mini { width: 26px; height: 26px; border-radius: 8px; }
+.lanadm-nada { color: var(--muted); font-size: 12.5px; }
+.lanadm-aviso { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(251, 191, 36, 0.1); color: #fde68a; font-size: 12.5px; line-height: 1.4; }
+.lanadm-prox { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.lanadm-prox b { color: var(--text); }
+
+/* lan house desligada / lista vazia */
+.lanadm-vazio { display: grid; justify-items: center; gap: 6px; padding: 18px; text-align: center; border: 1px dashed var(--line-strong); border-radius: 14px; }
+.lanadm-vazio small { color: var(--muted); max-width: 420px; line-height: 1.45; }
+.lanadm-vazio.grande { padding: 34px 20px; gap: 10px; }
+.lanadm-vazio-ic { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 18px; background: rgba(255, 255, 255, 0.06); color: var(--muted); }
+
+/* Liberar */
+.lanadm-form { display: grid; gap: 16px; }
+.lanadm-campo { display: grid; gap: 7px; }
+.lanadm-campo[hidden] { display: none; }
+.lanadm-campo > label, .lanadm-rot { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.lanadm-campo input, .lanadm-campo select, .lanadm-linha input, .lanadm-horas select, .lanadm-link input {
+  height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; font-size: 15px; outline: none;
+}
+.lanadm-campo select option, .lanadm-horas select option { background: #14171f; }
+.lanadm-campo input:focus, .lanadm-campo select:focus, .lanadm-linha input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110, 231, 200, 0.15); }
+.lanadm-contas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lanadm-contas small { color: var(--muted); font-size: 12px; margin-right: 2px; }
+.lanadm-conta, .lanadm-chips button, .lanadm-seg button {
+  border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.04); color: var(--text);
+  font: inherit; cursor: pointer; transition: background 140ms, border-color 140ms, color 140ms;
+}
+.lanadm-conta { padding: 4px 11px; border-radius: 999px; font-size: 13px; }
+.lanadm-conta:hover, .lanadm-chips button:hover, .lanadm-seg button:hover { background: rgba(255, 255, 255, 0.1); }
+.lanadm-conta[aria-pressed="true"], .lanadm-chips button[aria-pressed="true"], .lanadm-seg button[aria-pressed="true"] {
+  background: rgba(110, 231, 200, 0.16); border-color: rgba(110, 231, 200, 0.6); color: var(--accent);
+}
+.lanadm-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lanadm-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 46px; border-radius: 12px; font-size: 15px; font-weight: 700; }
+.lanadm-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+.lanadm-chips.centro { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+.lanadm-chips button { height: 38px; padding: 0 8px; border-radius: 10px; font-size: 13.5px; font-weight: 600; }
+.lanadm-chips button.largo { grid-column: span 2; }
+.lanadm-explica { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgba(110, 231, 200, 0.07); color: #bdf5e6; font-size: 13px; line-height: 1.45; }
+.lanadm-form .primary.block { height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; }
+.lanadm-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.lanadm-tag { flex: none; padding: 2px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.08); font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; }
+.lanadm-tag.ps5 { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
+.lanadm-tag.pc { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
+
+/* Agenda */
+.lanadm-corpo h3.lanadm-dia { margin: 4px 0 -4px; font-size: 12px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.lanadm-agenda { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lanadm-agenda li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
+.lanadm-agenda li.agora { border-color: rgba(110, 231, 200, 0.45); background: rgba(110, 231, 200, 0.06); }
+.lanadm-hora { flex: none; display: grid; width: 48px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.lanadm-hora small { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.lanadm-agenda .lanadm-nome { display: grid; }
+.lanadm-link { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lanadm-link > span { color: var(--muted); display: grid; }
+.lanadm-link input { flex: 1; min-width: 180px; height: 36px; font-size: 13px; color: var(--muted); }
+.lanadm-link .secondary.small { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
+
+/* Ajustes */
+.lanadm-bloco { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255, 255, 255, 0.025); }
+.lanadm-dica { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin-top: -4px; }
+.lanadm-horas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lanadm-horas label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.lanadm-stepper { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 6px 0; }
+.lanadm-stepper .icon-btn { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.05); }
+.lanadm-stepper .icon-btn:hover:not(:disabled) { background: rgba(110, 231, 200, 0.14); border-color: rgba(110, 231, 200, 0.5); color: var(--accent); }
+.lanadm-stepper .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.lanadm-stepper-valor { display: grid; justify-items: center; min-width: 110px; }
+.lanadm-stepper-valor b { font-size: 40px; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.lanadm-stepper-valor small { color: var(--muted); font-size: 12.5px; }
+.lanadm-precos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lanadm-precos > div { display: grid; gap: 2px; padding: 12px; border-radius: 12px; background: rgba(110, 231, 200, 0.06); }
+.lanadm-precos span { font-size: 12px; color: var(--muted); }
+.lanadm-precos b { font-size: 20px; }
+.lanadm-linha { display: flex; gap: 8px; }
+.lanadm-linha input { flex: 1; min-width: 0; height: 36px; font-size: 14px; }
+
+@media (max-width: 640px) {
+  .lanadm-card { max-height: calc(100dvh - 16px); }
+  .lanadm-head { padding: 14px 12px 10px 14px; gap: 10px; }
+  .lanadm-logo { width: 38px; height: 38px; }
+  .lanadm-liga > span { display: none; }
+  .lanadm-corpo { padding: 14px; }
+  .lanadm-maqs, .lanadm-precos { grid-template-columns: 1fr; }
+  .lanadm-stats b { font-size: 20px; }
+}

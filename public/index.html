@@ -385,6 +385,8 @@
            continuam na grade do ⋯) -->
       <!-- o chat fica sempre à vista, fora do menu -->
       <button type="button" class="ghost" data-panel="chat" data-nome="Chat" data-tip="Chat (T)"><i data-icon="chat"></i><span class="dot" id="chat-dot" hidden></span></button>
+      <!-- lan house: só o dono da sala vê (o modal #lanadm, ver lan-admin.js) -->
+      <button type="button" class="ghost" id="btn-lan" data-tip="Lan house" aria-label="Lan house" hidden><i data-icon="gamepad"></i><span class="dot" id="lan-dot" hidden></span></button>
       <div class="bar-menu-wrap">
         <button type="button" class="ghost" id="btn-menu" data-tip="Menu" aria-label="Menu" aria-expanded="false" aria-controls="bar-menu"><i data-icon="grade"></i></button>
         <div class="bar-menu" id="bar-menu">
@@ -770,31 +772,6 @@
           </div>
         </details>
         <details class="aj-sec" name="empresa">
-          <summary><span class="aj-ic"><i data-icon="moeda" data-size="18"></i></span><span class="aj-tit"><b>Lan house</b><small>Aluguel por hora, liberar e encerrar a vez</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
-          <div class="aj-corpo">
-            <div class="field">
-              <label class="toggle-row compact">
-                <span><b>Lan house (aluguel por hora)</b><small>Só quem reservou e pagou o horário joga nas telas com controle liberado. Reservas em <a href="/lan" target="_blank" rel="noopener">/lan</a></small></span>
-                <input type="checkbox" name="lanLigada" class="switch">
-              </label>
-              <div class="lan-horas">
-                <label><small>Abre às</small><select name="lanAbre"></select></label>
-                <label><small>Fecha às</small><select name="lanFecha"></select></label>
-              </div>
-              <div class="lan-horas">
-                <label><small>Liberar de graça para a conta</small><input name="lanLiberarConta" maxlength="20" placeholder="nome da conta"></label>
-                <label><small>Máquina</small><select name="lanLiberarMaquina"><option value="ps5">PS5</option><option value="pc">PC</option></select></label>
-                <!-- PC: o jogo que abre sozinho na vez (a lista do PC da casa, ver carregarJogosLiberar) -->
-                <label><small>Jogo (PC)</small><select name="lanLiberarJogo"><option value="">Nenhum: só a tela do PC</option></select></label>
-                <label><small>Tempo (conta quando a pessoa entrar)</small><select name="lanLiberarHoras"><option value="novo">Até alguém novo entrar (para quando chega alguém para testar)</option><option value="2m">2 minutos (teste)</option><option value="5m">5 minutos (teste)</option><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
-              </div>
-              <button type="button" class="chip-btn" id="lan-liberar">Liberar (sem pagar)</button>
-              <!-- encerra a vez de agora na máquina escolhida acima (ver lan-encerrar no main.js) -->
-              <button type="button" class="chip-btn" id="lan-encerrar">Encerrar a vez agora</button>
-            </div>
-          </div>
-        </details>
-        <details class="aj-sec" name="empresa">
           <summary><span class="aj-ic"><i data-icon="pc" data-size="18"></i></span><span class="aj-tit"><b>PC da casa a distância</b><small>Tela 1, PC direto e PS5 direto de outro aparelho</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
           <div class="aj-corpo">
             <p class="hint">Daqui, de qualquer aparelho, você põe no ar a tela do PC que fica na casa (o liberado com <code>/tela liberar</code>). Vale na hora, sem o “Salvar para todos”.</p>
@@ -1121,6 +1098,35 @@
   </div>
 
   <!-- ============================================================ escolher personagem (ver escolher-personagem.js) -->
+  <!-- lan house do dono: máquinas agora, liberar, agenda e ajustes (ver lan-admin.js) -->
+  <div id="lanadm" class="ep-fundo" hidden>
+    <div class="ep-card lanadm-card" role="dialog" aria-modal="true" aria-labelledby="lanadm-titulo">
+      <header class="lanadm-head">
+        <span class="lanadm-logo"><i data-icon="gamepad" data-size="22"></i></span>
+        <div class="lanadm-tit">
+          <h2 id="lanadm-titulo">Lan house</h2>
+          <small id="lanadm-sub">Carregando…</small>
+        </div>
+        <label class="lanadm-liga" data-tip="Ligar ou desligar a lan house">
+          <span id="lanadm-liga-txt">Desligada</span>
+          <input type="checkbox" class="switch" id="lanadm-ligada">
+        </label>
+        <button type="button" class="icon-btn" id="lanadm-fechar" aria-label="Fechar"><i data-icon="x"></i></button>
+      </header>
+      <nav class="lanadm-abas" role="tablist">
+        <button type="button" role="tab" data-aba="agora" aria-selected="true"><i data-icon="play" data-size="16"></i>Agora</button>
+        <button type="button" role="tab" data-aba="liberar"><i data-icon="mais" data-size="16"></i>Liberar</button>
+        <button type="button" role="tab" data-aba="agenda"><i data-icon="calendario" data-size="16"></i>Agenda</button>
+        <button type="button" role="tab" data-aba="ajustes"><i data-icon="settings" data-size="16"></i>Ajustes</button>
+      </nav>
+      <div class="lanadm-corpo">
+        <section data-aba-corpo="agora"></section>
+        <section data-aba-corpo="liberar" hidden></section>
+        <section data-aba-corpo="agenda" hidden></section>
+        <section data-aba-corpo="ajustes" hidden></section>
+      </div>
+    </div>
+  </div>
   <!-- lan house: a reserva (/lan) dentro da sala -->
   <div id="lan-modal" class="ep-fundo" hidden>
     <div class="ep-card lan-card" role="dialog" aria-modal="true" aria-labelledby="lan-modal-titulo">

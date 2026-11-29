@@ -59,6 +59,8 @@ const QUEDA_MS = 90_000; // a tela do jogo caiu: por este tempo a tela cheia esp
 const SAIR_SEGURANDO_MS = 2000; // Create + Options seguidos por isto: sai do modo jogo
 const CANAL_CONFIAVEL = params.get('canal') !== 'prazo';
 const NOME_MAQ = { pc: 'PC', ps5: 'PS5' };
+// os minutos do teste grátis que o dono escolheu (modal da lan house na sala; os 2 de sempre sem o campo)
+const minTeste = () => st.lan?.testeMin ?? 2;
 
 const lerJSON = (k, padrao) => {
   try { return JSON.parse(localStorage.getItem(k) || 'null') ?? padrao; } catch { return padrao; }
@@ -417,7 +419,7 @@ function ligarSocket() {
   // chegou alguém novo: o liberado "até alguém novo" acabou e a pessoa nova testa
   socket.on('lan-novo', (m) => {
     const maqs = (m?.maquinas || []).map((x) => NOME_MAQ[x]).filter(Boolean).join(' e ');
-    if (m?.id === st.selfId) toast(`Pode testar: ${maqs} livre para os seus 2 minutos grátis.`, 'success', 8000);
+    if (m?.id === st.selfId) toast(`Pode testar: ${maqs} livre para os seus ${minTeste()} min grátis.`, 'success', 8000);
     else if ((m?.maquinas || []).some((x) => lanEraAberta.has(x))) toast(`${m.nome} chegou para testar: o seu tempo liberado no ${maqs} acabou.`, 'warn', 10000);
   });
   // a fila da vez: chegou a minha vez (tenho 2 min para começar) ou ela passou
@@ -1018,7 +1020,7 @@ async function acabouVezAssistindo(m, conta) {
     return void toast(`A vez de ${conta || 'quem jogava'} no ${nome} acabou. ${pos >= 0 ? `Você é o ${pos + 1}º da fila.` : `${filaDe(m).lista[0]?.conta || 'Outra pessoa'} é o próximo da fila.`}`, 'info', 8000);
   }
   if (minhaPosFila(m) === 0) return; // a chamada já avisa e abre o aluguel
-  toast(`A vez de ${conta || 'quem jogava'} no ${nome} acabou: o ${nome} está livre.${temTeste ? ' Use seus 2 min grátis ou alugue para jogar.' : ' Alugue para jogar agora.'}`, 'info', 10000);
+  toast(`A vez de ${conta || 'quem jogava'} no ${nome} acabou: o ${nome} está livre.${temTeste ? ` Use seus ${minTeste()} min grátis ou alugue para jogar.` : ' Alugue para jogar agora.'}`, 'info', 10000);
   if (!st.lan || !lanLivre(m) || testeDeOutro(m) || !$('#lan-modal').hidden) return; // alguém pegou nesse meio-tempo, ou já está aberto
   abrirAluguel({ maquina: m, agora: true }); // o "Jogar agora" do aluguel: começa no minuto seguinte
 }
@@ -1088,7 +1090,7 @@ function textoVez0(m) {
     }
     const f = filaDe(m);
     if (f?.livres && !f.livres.includes(st.selfId)) return { texto: `${NOME_MAQ[m]}: vez de ${f.chamada?.conta || f.lista[0]?.conta} (1º da fila)` };
-    return { texto: semTeste() ? `${NOME_MAQ[m]} livre · alugue para jogar` : `${NOME_MAQ[m]} livre · 2 min grátis`, livre: true };
+    return { texto: semTeste() ? `${NOME_MAQ[m]} livre · alugue para jogar` : `${NOME_MAQ[m]} livre · ${minTeste()} min grátis`, livre: true };
   }
   const minha = idsDaVez(m).includes(st.selfId);
   // liberado até alguém novo entrar: sem fim
@@ -1150,13 +1152,13 @@ function aplicarLan(e) {
   lanEraAberta = new Set([...agora].filter((m) => st.lan[m]?.aberta));
   const fimTeste = st.lan?.teste?.[st.selfId] || null;
   if (fimTeste && !meuTesteLan) {
-    toast('Teste grátis: você tem 2 minutos para jogar. Depois, é só alugar o PC ou o PS5.', 'info', 7000);
+    toast(`Teste grátis: você tem ${minTeste()} min para jogar. Depois, é só alugar o PC ou o PS5.`, 'info', 7000);
     diagJogo.marcar('lan: teste grátis começou', { faltaS: falta(fimTeste).s, maquina: st.alvo ? maquinaDaTela(st.alvo.sh) : null });
   }
   if (meuTesteLan && !fimTeste && semTeste()) {
     diagJogo.marcar('lan: teste grátis acabou, abrindo o aluguel', { jogando: !!controle.jogo });
     pediuAluguelEm = Date.now();
-    toast('Seu teste grátis de 2 minutos acabou. Para continuar jogando, alugue o PC ou o PS5.', 'warn', 10000);
+    toast(`Seu teste grátis de ${minTeste()} min acabou. Para continuar jogando, alugue o PC ou o PS5.`, 'warn', 10000);
     tirarDoJogo();
     abrirAluguel();
   }

@@ -345,6 +345,17 @@ async function salvarTeste({ chave, conta, fim }) {
   await pool.query('INSERT INTO sala3d_testes (chave, conta, fim) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE conta = VALUES(conta), fim = VALUES(fim)', [chave, conta, fim]);
 }
 
+// o dono deu outro teste grátis a uma conta (lanhouse.js novoTeste): as chaves dela somem
+async function apagarTestes(chaves) {
+  if (!chaves.length) return;
+  if (!pool) {
+    for (const c of chaves) delete testesArq.mapa[c];
+    testesArq.salvar();
+    return;
+  }
+  await pool.query('DELETE FROM sala3d_testes WHERE chave IN (?)', [chaves]);
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -359,4 +370,4 @@ async function encerrar() {
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, encerrar };
