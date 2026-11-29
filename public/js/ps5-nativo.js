@@ -32,6 +32,10 @@ const PADRAO = { altura: 1080, qps: 60, kbps: 0, codec: 'auto', ultimo: null, v:
 const BIT_PS = 1 << 16; // o botão PS/Home no mapa padrão do navegador
 const BIT_CREATE = 1 << 8, BIT_OPTIONS = 1 << 9; // Create e Options no mesmo mapa
 const BIT_X = 1 << 0, BIT_O = 1 << 1, BIT_L1 = 1 << 4, BIT_R1 = 1 << 5;
+// O clique do touchpad (o N do teclado): no GTA ele abre o menu de pausa direto na aba do mapa. Passava solto e
+// foi assim que o jp ficou no menu em 2026-11-29 (pausa às 15:23 sem nenhum "mapa: abrindo"): com o menu
+// travado ele vale como o Options de quem joga (abre/fecha o mapa por aqui) e não chega ao PS5.
+const BIT_TOUCH = 1 << 17;
 // O mapa com o menu travado (pedido do usuário em 2026-11-28): no GTA 6 o mapa fica no menu do Options (a
 // lista Mapa, Jogo, Loja, Ajuda, Estúdio de fotos, Configurações), e nessa lista quem joga estragaria a
 // brincadeira dos outros (Salvar / Carregar / Novo jogo). O Options de quem joga (o M do teclado) vira: daqui
@@ -1048,10 +1052,11 @@ export class Ps5Nativo {
     if (livre && b & BIT_OPTIONS) this.donoMenu = true; // o dono jogando daqui abriu o menu: a vigia deixa
     if (!livre && this.opcoes.menuTravado) {
       // o Options sozinho abre (ou fecha) o mapa; com o Create junto é o "sair do modo jogo" da página
-      const opt = !!(b & BIT_OPTIONS) && !(b & BIT_CREATE);
+      // (o clique do touchpad também: no GTA ele abre o menu, ver BIT_TOUCH)
+      const opt = (!!(b & BIT_OPTIONS) && !(b & BIT_CREATE)) || !!(b & BIT_TOUCH);
       if (opt && !this.optAntes) this.pedirMapa();
       this.optAntes = opt;
-      b &= ~(BIT_CREATE | BIT_OPTIONS);
+      b &= ~(BIT_CREATE | BIT_OPTIONS | BIT_TOUCH);
       if (this.mapa === 'abrindo' || this.mapa === 'fechando') parado = true;
       else if (this.mapa === 'aberto') {
         const sai = b & (BIT_O | BIT_L1 | BIT_R1);
