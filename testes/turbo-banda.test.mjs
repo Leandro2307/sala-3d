@@ -398,3 +398,42 @@ test('teto: fila alta ou quadro pulado zera a conta; sem teto não faz nada', ()
   const b = {};
   for (let i = 0; i < 40; i++) assert.equal(decidirTeto({ teto: 2000, banda: 1_000_000, max: 6_000_000, fila: 5, a: b, agora: i * 500 }), 2000);
 });
+
+test('vigiarRepasse: chegando bem menos do que o PS5 manda, troca em ~1 s mesmo com a entrega "em dia"', () => {
+  // 2026-11-30 11:14, ArTucunaré: PS5 a ~10 Mbps, o caminho levando ~4 por 4 s, a entrega em 0,95–1,4
+  const real = performance.now;
+  let agora = 100_000;
+  performance.now = () => agora;
+  try {
+    const novo = (rxs, ps5Kbps = 10000) => {
+      const e = new TurboEnvio({ tela: () => null, onMudou: null });
+      const ligou = [];
+      const ev = [];
+      e.ligar = (...x) => ligou.push(x);
+      e.onEvento = (id, texto, dados) => ev.push({ texto, dados });
+      return { e, ligou, ev, s: { id: 'x', canal: {}, key: 'k', inicioEm: agora - 40_000, ajuste: { rxs, entrega: 1.1 }, pulosFila: [], ps5: { kbps: 20000, taxa: () => ({ media: ps5Kbps, pico: ps5Kbps * 1.3 }) } } };
+    };
+    let { e, s, ligou, ev } = novo([10000, 4000, 4000, 3600]);
+    e.vigiarRepasse(s, 591);
+    assert.equal(ligou.length, 0); // um aviso só
+    agora += 500;
+    e.vigiarRepasse(s, 533);
+    assert.equal(ligou.length, 1);
+    assert.equal(ligou[0][2].bandaInicialKbps, 3400); // o que chegou no aperto, e não os 10 de antes
+    assert.match(ev[0].dados.porque, /menos do que o PS5/);
+    // um tranco do Wi-Fi: parou e mandou tudo junto (um aviso com muito)
+    ({ e, s, ligou } = novo([10000, 1500, 13000, 2000]));
+    for (let i = 0; i < 4; i++) { e.vigiarRepasse(s, 300); agora += 500; }
+    assert.equal(ligou.length, 0);
+    // a fila baixa: o PS5 só passou a mandar menos (a cena parou)
+    ({ e, s, ligou } = novo([3000, 3000, 3000]));
+    for (let i = 0; i < 4; i++) { e.vigiarRepasse(s, 20); agora += 500; }
+    assert.equal(ligou.length, 0);
+    // o PS5 quase sem mandar nada: a conta não serve
+    ({ e, s, ligou } = novo([500, 500, 500], 1500));
+    for (let i = 0; i < 4; i++) { e.vigiarRepasse(s, 300); agora += 500; }
+    assert.equal(ligou.length, 0);
+  } finally {
+    performance.now = real;
+  }
+});

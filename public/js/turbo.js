@@ -112,6 +112,15 @@ const FOLGA_REPASSE = 1.15;
 // quadros pulados pela fila cheia em 2 s.
 const FILA_REPASSE = 80;
 const REPASSE_AVISOS = 8; // 4 s
+// A falta de banda que a entrega não vê (2026-11-30 11:14, ArTucunaré, PS5 repassado a ~10 Mbps): o caminho passou a
+// levar ~4 Mbps por 4 s. A entrega (o que chegou ÷ o que saiu daqui) ficou em 0,95–1,4, porque daqui também saía
+// pouco (os quadros que não cabiam eram pulados), então a fila alta contava como tranco do Wi-Fi e o repasse não
+// caiu: 15–23 qps por 4 s e 0,75 s parado esperando um quadro-chave do PS5. Agora a régua é o que o PS5 manda:
+// chegando lá menos de REPASSE_FALTA dele nos últimos 1,5 s, com a fila acima de FILA_REPASSE em
+// REPASSE_FALTA_AVISOS avisos seguidos, passa a codificar aqui (a imagem fica mais leve, mas anda).
+const REPASSE_FALTA = 0.7;
+const REPASSE_FALTA_AVISOS = 2;
+const REPASSE_FALTA_MIN_KBPS = 2000; // o PS5 mandando quase nada (tela parada): a conta não serve
 // Começo rápido (2026-11-19, PS5 do lokao no cabo → Borges): a sessão começava em 4,8 Mbps (80% da
 // estimativa do WebRTC, que no começo é baixa) e levava ~1 min para chegar aos 20, subindo 10–15% a
 // cada 2 s — e cada vez que ele entrava de novo no modo jogo, recomeçava de baixo, com a imagem
@@ -1241,18 +1250,24 @@ export class TurboEnvio {
     const entrega = s.ajuste.entrega;
     const alta = fila > FILA_REPASSE && !(entrega != null && entrega >= ENTREGA_OK);
     s.altasRepasse = alta ? (s.altasRepasse || 0) + 1 : 0;
+    // chegando lá bem menos do que o PS5 manda (REPASSE_FALTA), em todos os avisos dos últimos 1,5 s
+    const ps5Kbps = s.ps5?.taxa?.(2)?.media;
+    const ult = s.ajuste.rxs?.slice(-3) || [];
+    const falta = ps5Kbps >= REPASSE_FALTA_MIN_KBPS && ult.length >= 3 && Math.max(...ult) < ps5Kbps * REPASSE_FALTA;
+    s.faltasRepasse = fila > FILA_REPASSE && falta ? (s.faltasRepasse || 0) + 1 : 0;
     const pulos2s = s.pulosFila.filter((t) => agora - t < 2000).length;
     if (agora - s.inicioEm < REPASSE_GRACA_MS) {
       if (agora - s.inicioEm < 2000 || pulos2s < REPASSE_GRACA_PULOS) return;
     } else {
       const segundos = new Set(s.pulosFila.map((t) => Math.floor((agora - t) / 1000))).size;
-      if (s.altasRepasse < REPASSE_AVISOS && segundos < REPASSE_SEGUNDOS) return;
+      if (s.altasRepasse < REPASSE_AVISOS && segundos < REPASSE_SEGUNDOS && s.faltasRepasse < REPASSE_FALTA_AVISOS) return;
     }
     s.trocando = true;
     this.lembrarQueda(s.id, false, agora - s.inicioEm > REPASSE_BOM_MS);
-    const rx = s.ajuste.rxs?.length ? Math.max(...s.ajuste.rxs) : null;
+    // pela falta: o que chegou nos últimos 1,5 s (os 2 s inteiros ainda pegam o de antes do aperto)
+    const rx = s.faltasRepasse >= REPASSE_FALTA_AVISOS ? Math.max(...ult) : s.ajuste.rxs?.length ? Math.max(...s.ajuste.rxs) : null;
     const kbps = rx ? Math.round(rx * 0.85) : null;
-    this.onEvento?.(s.id, 'turbo: o PS5 repassado não coube na rede de quem joga — codificando aqui', { filaMs: Math.round(fila), puladosFila2s: pulos2s, rxKbps: rx, bandaInicialKbps: kbps, ps5Kbps: Number(s.ps5?.kbps) || null });
+    this.onEvento?.(s.id, 'turbo: o PS5 repassado não coube na rede de quem joga — codificando aqui', { filaMs: Math.round(fila), puladosFila2s: pulos2s, rxKbps: rx, bandaInicialKbps: kbps, ps5Kbps: Number(s.ps5?.kbps) || null, ps5AgoraKbps: ps5Kbps ?? null, porque: s.faltasRepasse >= REPASSE_FALTA_AVISOS ? 'chega bem menos do que o PS5 manda' : s.altasRepasse >= REPASSE_AVISOS ? 'fila alta' : 'quadros pulados' });
     this.ligar(s.id, s.canal, { ...(s.pedido || { ligar: s.key, versao: s.v2 ? VERSAO : 1 }), recodificar: true, porFalha: true, bandaInicialKbps: kbps });
   }
 
