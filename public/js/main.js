@@ -2325,6 +2325,8 @@ async function medirFoco() {
   const r = track && rtc ? await rtc.recebendo(t.user.id, track.id) : null;
   let texto = r ? `${r.altura}p · ${r.fps} qps` : '';
   if (r?.atraso != null) texto += ` · ~${r.atraso} ms`;
+  // alguém joga nessa tela e eu só assisto: o 540p a 30 é só meu (ver envioPara no rtc.js)
+  if (r && rtc.soAssisto(t.user.id, t.share.key)) texto += ' · só para assistir (quem joga recebe em Full HD)';
   // TURN por TCP: um pacote perdido segura todos os de trás (rede que bloqueia UDP)
   if (r?.turn) texto += ` · via TURN${r.turn === 'udp' ? '' : ' (TCP)'}`;
   // modo jogo: quantos quadros a captura pega lá no PC de quem compartilha
@@ -5545,7 +5547,7 @@ function mostrarLegendaJogo(layout) {
 // (L3, Shift) e das armas (L1, Tab) com a tecla do mapa de quem joga: o mesmo do /jogar (jogar.js posHudModo,
 // pedido do usuário em 2026-11-28 para a sala ter tudo do /jogar). Some com texto do jogo no canto (onTexto).
 let textoNoCantoAgora = false;
-const DICAS_CANTO = [['b10', 'corre'], ['b4', 'armas']];
+const DICAS_CANTO = [['b10', 'corre'], ['b4', 'armas'], ['mapa', 'mapa']]; // o M do mapa: pedido do usuário em 2026-11-30
 function posHudModo() {
   const el = $('#jogo-hud-modo');
   if (!el) return;

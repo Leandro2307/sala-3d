@@ -35,8 +35,8 @@ const seta = (d) => `<path d="${d}" fill="none" stroke="var(--cor)" stroke-width
 const mouse = (dentro, setas = null) => `<svg viewBox="${setas ? '0 0 24' : '4 0 16'} 22" aria-hidden="true">${CORPO}${dentro}${setas ? seta(SETA[setas]) : ''}</svg>`;
 // a barra de espaço desenhada (a palavra "Espaço" não cabe no lugar do ícone e cobria o texto do jogo)
 const ESPACO = '<svg viewBox="0 0 24 22" aria-hidden="true"><path d="M3 9v6h18V9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-// nomes curtos: no lugar do ícone cabem 1 a 4 letras
-const CURTO = { ShiftLeft: '⇧', ShiftRight: '⇧', Enter: '↵', Tab: '⇥', Backspace: '⌫', CapsLock: 'Caps', ControlLeft: 'Ctrl', ControlRight: 'Ctrl', AltLeft: 'Alt', AltRight: 'AltGr' };
+// nomes curtos: no lugar do ícone cabem 1 a 4 letras (o Tab escrito, não ⇥: pedido do usuário em 2026-11-30)
+const CURTO = { ShiftLeft: '⇧', ShiftRight: '⇧', Enter: '↵', Tab: 'Tab', Backspace: '⌫', CapsLock: 'Caps', ControlLeft: 'Ctrl', ControlRight: 'Ctrl', AltLeft: 'Alt', AltRight: 'AltGr' };
 // o analógico esquerdo empurrado para um lado: a tecla daquela direção (W, A, S, D no padrão)
 const ANDAR = { cima: 'ly-', baixo: 'ly+', esq: 'lx-', dir: 'lx+' };
 

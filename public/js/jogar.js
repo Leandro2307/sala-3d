@@ -967,6 +967,8 @@ setInterval(async () => {
   const r = a && trilha && rtc && !controle.jogo ? await rtc.recebendo(a.u.id, trilha.id).catch(() => null) : null;
   let texto = r ? `${r.altura}p · ${r.fps} qps` : '';
   if (r?.atraso != null) texto += ` · ~${r.atraso} ms`;
+  // alguém joga nessa tela e eu só assisto: o 540p a 30 é só meu (ver envioPara no rtc.js)
+  if (r && rtc.soAssisto(a.u.id, a.sh?.key)) texto += ' · só para assistir (quem joga recebe em Full HD)';
   if (r?.turn) texto += ` · via TURN${r.turn === 'udp' ? '' : ' (TCP)'}`;
   $('#focus-qualidade').textContent = texto;
 }, 1000);
@@ -2181,7 +2183,7 @@ function mostrarLegenda(layout) {
 // pediu fixo, "para garantir". Em cima dele, as dicas de correr (L3, Shift) e das armas (L1, Tab), com a tecla
 // do mapa de quem joga (pedido do usuário em 2026-11-28).
 let textoNoCantoAgora = false; // o jogo escreveu no canto (avisosBotoes.onTexto): o quadro some até o texto sair
-const DICAS_CANTO = [['b10', 'corre'], ['b4', 'armas']];
+const DICAS_CANTO = [['b10', 'corre'], ['b4', 'armas'], ['mapa', 'mapa']]; // o M do mapa: pedido do usuário em 2026-11-30
 const escHud = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function posHudModo() {
   const el = $('#jogo-hud-modo');

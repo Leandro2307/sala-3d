@@ -864,6 +864,21 @@ export class RTC {
     this.retuneAll(); // quem joga e quem só assiste (assiste) podem ter mudado
   }
 
+  // Conto a essa pessoa em quais telas minhas ela só assiste a um jogo (vai a 540p a 30, ver envioPara),
+  // para o selo de qualidade dela dizer que quem joga recebe em Full HD. Só manda quando muda.
+  avisarAssiste(peer) {
+    const lista = [...peer.screenTransceivers.keys()].filter((k) => this.screens.has(k) && this.assiste(peer, k)).sort();
+    const id = lista.join('|');
+    if ((peer.assisteAvisado ?? '') === id) return; // sem jogo nenhum: nem fala
+    peer.assisteAvisado = id;
+    this.send(peer.id, { assiste: lista });
+  }
+
+  // a tela dessa pessoa que estou vendo é um jogo em que só assisto (ela me avisou: avisarAssiste)
+  soAssisto(peerId, key) {
+    return !!this.peers.get(peerId)?.assisteLa?.has(key);
+  }
+
   joga(peer) {
     for (const ids of this.jogadores.values()) if (ids.has(peer.id)) return true;
     return false;
@@ -1246,6 +1261,7 @@ export class RTC {
   // setParameters — não dá para passar em addTransceiver. Um ajuste por vez por pessoa (o
   // setParameters reclama de pedidos sobrepostos): o que chegar no meio roda logo em seguida.
   async tuneScreen(peer) {
+    this.avisarAssiste(peer);
     if (peer.ajustando) {
       peer.ajustarDeNovo = true;
       return;
@@ -1904,7 +1920,12 @@ export class RTC {
     return peer;
   }
 
-  async handleSignal(from, { description, candidate, interesse, interesse2, hz, voz, refazer, caminho, e }) {
+  async handleSignal(from, { description, candidate, interesse, interesse2, hz, voz, refazer, caminho, assiste, e }) {
+    if (Array.isArray(assiste)) {
+      const p = this.peers.get(from);
+      if (p) p.assisteLa = new Set(assiste.filter((k) => typeof k === 'string'));
+      return;
+    }
     if (caminho) {
       const p = this.peers.get(from);
       if (p && p.turnEscolhido !== 'eu') p.turnEscolhido = caminho === 'turn' ? 'ele' : null;
