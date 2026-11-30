@@ -42,6 +42,7 @@ const TOKEN_DIAS = 30;
 // mesmo lugar não ganha outro teste.
 const TESTE_MS = 2 * 60_000;
 const ATE_NOVO = 'ate-novo'; // a sessão do liberado "até alguém novo entrar" (ver abertaDe)
+const MARCADA = 'marcada'; // a sessão do horário de graça que o dono marca num dia e hora (ver marcar)
 
 // o nome é o da pessoa (com acento e espaço); a conta é ele em minúsculas, então "Ana" e "ana" são a mesma
 const limparNome = (n) => String(n ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -829,13 +830,15 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     const horas = daSala
       .filter((r) => r.status === 'paga' && !(r.fimCedo && r.fimCedo <= agora) && r.inicio + HORA > agora && r.inicio < agora + 48 * HORA)
       // o liberado no meio da hora começa quando foi criado (a reserva guarda a hora cheia)
-      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: Math.max(r.inicio, r.sessao === 'cortesia' ? r.criada || 0 : 0), fim: r.fimCedo || r.inicio + HORA, liberado: r.sessao === 'cortesia', jogoNome: r.jogoNome || null }))
+      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: Math.max(r.inicio, r.sessao === 'cortesia' ? r.criada || 0 : 0), fim: r.fimCedo || r.inicio + HORA, liberado: r.sessao === 'cortesia' || r.sessao === MARCADA, marcada: r.sessao === MARCADA, ids: r.sessao === MARCADA ? [r.id] : undefined, jogoNome: r.jogoNome || null }))
       .sort((a, b) => a.maquina.localeCompare(b.maquina) || a.inicio - b.inicio);
     const agenda = [];
     for (const h of horas) {
       const u = agenda.at(-1);
-      if (u && u.maquina === h.maquina && u.conta === h.conta && u.fim === h.inicio && u.liberado === h.liberado) u.fim = h.fim;
-      else agenda.push({ ...h });
+      if (u && u.maquina === h.maquina && u.conta === h.conta && u.fim === h.inicio && u.liberado === h.liberado && u.marcada === h.marcada) {
+        u.fim = h.fim;
+        if (h.ids) u.ids.push(...h.ids);
+      } else agenda.push({ ...h, ids: h.ids && [...h.ids] });
     }
     agenda.sort((a, b) => a.inicio - b.inicio);
     const pagando = daSala.filter((r) => r.status === 'pendente' && r.expira > agora)
@@ -865,6 +868,52 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { ok: true, conta: r.conta, maquina: MAQUINAS[maquinaDe(r.maquina)] };
   }
 
+  // O dono marca um horário de graça para uma conta (pedido de 2026-11-30): as horas cheias a partir de "hora" no
+  // dia "dia" (Brasília) viram reservas pagas de cortesia (sessão MARCADA), iguais a uma hora paga na agenda: a
+  // hora fica travada para os outros e a vez começa sozinha na hora marcada. Vale fora do horário de aluguel.
+  async function marcar({ sala, maquina, conta, dia, hora, horas, jogo: jogoId }, agora = Date.now()) {
+    const nome = limparNome(conta);
+    if (!nomeValido(nome)) return { ok: false, erro: 'Nome de conta inválido.' };
+    const h = Math.floor(Number(hora));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia || '')) || !(h >= 0 && h <= 23)) return { ok: false, erro: 'Escolha o dia e a hora.' };
+    const n = Math.min(24, Math.max(1, Math.floor(Number(horas)) || 1));
+    const inicio = inicioDaHora(String(dia), h);
+    if (inicio + HORA <= agora) return { ok: false, erro: 'Esse horário já passou.' };
+    if (inicio > agora + DIAS_A_FRENTE * 86400_000) return { ok: false, erro: `Dá para marcar até ${DIAS_A_FRENTE} dias à frente.` };
+    const c = await banco.lerConta(nome).catch(() => null);
+    if (!c) return { ok: false, erro: `Não existe a conta "${nome}". Ela precisa entrar uma vez (no /jogar basta o nome).` };
+    const m = maquinaDe(maquina);
+    let jogo = null;
+    if (m === 'pc' && jogoId) {
+      jogo = (await jogosDaSala(sala).catch(() => [])).find((j) => j.id === String(jogoId)) || null;
+      if (!jogo) return { ok: false, erro: 'Esse jogo não está na lista do PC da casa.' };
+    }
+    const slots = Array.from({ length: n }, (_, i) => inicio + i * HORA);
+    for (const s of slots) {
+      const tem = daHora(sala, m, s, agora);
+      if (tem) return { ok: false, erro: `As ${horaDe(s)}h do dia ${diaDe(s).split('-').reverse().join('/')} no ${MAQUINAS[m]} já são de ${tem.conta}${tem.status === 'pendente' ? ' (pagando agora)' : ''}.` };
+    }
+    const lista = slots.map((s) => ({ id: crypto.randomBytes(12).toString('hex'), sala, maquina: m, conta: nome, inicio: s, status: 'paga', sessao: MARCADA, expira: s + HORA, criada: agora, jogo: jogo?.id || null, jogoNome: jogo?.nome || null }));
+    for (const r of lista) {
+      reservas.set(r.id, r);
+      await guardar(r);
+    }
+    if (inicio <= agora) aoMudar?.(sala);
+    console.log(`[lan] ${sala} ${MAQUINAS[m]} (${nome}): ${n} h marcada${n > 1 ? 's' : ''} pelo dono a partir de ${dia} ${h}h`);
+    return { ok: true, conta: nome, maquina: MAQUINAS[m], inicio, fim: inicio + n * HORA, horas: n, jogoNome: jogo?.nome || null };
+  }
+
+  // o dono desmarca um horário que ele marcou (as horas da linha da agenda); a que já está correndo acaba agora
+  async function desmarcar(sala, ids) {
+    const lista = (Array.isArray(ids) ? ids : []).map((id) => reservas.get(String(id)))
+      .filter((r) => r && r.sala === sala && r.sessao === MARCADA && r.status === 'paga');
+    if (!lista.length) return { ok: false, erro: 'Esse horário já foi desmarcado ou não existe mais.' };
+    for (const r of lista) r.expira = 0;
+    await mudarStatus(lista, 'cancelada');
+    aoMudar?.(sala);
+    return { ok: true, conta: lista[0].conta, maquina: MAQUINAS[maquinaDe(lista[0].maquina)] };
+  }
+
   // o dono dá outro teste grátis a uma conta: some a marca da conta e a do IP de onde ela testou
   async function novoTeste(sala, conta) {
     const nome = limparNome(conta);
@@ -892,5 +941,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, marcar, desmarcar, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

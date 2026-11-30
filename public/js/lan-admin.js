@@ -38,7 +38,8 @@ export class LanAdmin {
     this.el = document.getElementById('lanadm');
     this.aba = 'agora';
     this.painel = null; // a resposta do 'lan-painel'
-    this.lib = { conta: '', maquina: 'ps5', jogo: '', tempo: '1' }; // o formulário do Liberar
+    // o formulário do Liberar; quando: 'entrar' (começa quando a pessoa entrar) ou 'marcar' (num dia e hora)
+    this.lib = { conta: '', maquina: 'ps5', jogo: '', tempo: '1', quando: 'entrar', dia: '', hora: -1 };
     this.jogos = null; // os jogos do PC da casa (para o Liberar no PC)
     this.testeTimer = 0;
     this.ocupado = false;
@@ -67,7 +68,10 @@ export class LanAdmin {
     this.$('.lanadm-corpo').addEventListener('change', (e) => {
       const n = e.target.name;
       if (n === 'jogo') this.lib.jogo = e.target.value;
-      else if (n === 'abre' || n === 'fecha') this.salvar({ [n]: Number(e.target.value) });
+      else if (n === 'marca-dia' || n === 'marca-hora') {
+        this.lib[n === 'marca-dia' ? 'dia' : 'hora'] = n === 'marca-dia' ? e.target.value : Number(e.target.value);
+        this.textoLiberar();
+      } else if (n === 'abre' || n === 'fecha') this.salvar({ [n]: Number(e.target.value) });
     });
     this.$('.lanadm-corpo').addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
@@ -279,7 +283,35 @@ export class LanAdmin {
   htmlLiberar() {
     if (!this.cfg().ligada) return this.htmlDesligada('Daqui você dá tempo de graça para uma conta.');
     const l = this.lib;
+    const marcar = l.quando === 'marcar';
+    const agora = this.agoraDe();
+    // marcar: os próximos 15 dias e as 24 horas (começa na hora seguinte de hoje)
+    if (marcar && !l.dia) {
+      const prox = agora + 3600_000;
+      l.dia = diaDe(prox);
+      l.hora = Number(new Date(prox).toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: FUSO }));
+    }
+    const dias = Array.from({ length: 15 }, (_, i) => agora + i * 86400_000).map((ms, i) => {
+      const d = diaDe(ms);
+      const nome = i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: FUSO });
+      return `<option value="${d}"${d === l.dia ? ' selected' : ''}>${esc(nome)}</option>`;
+    }).join('');
+    const horasSel = Array.from({ length: 24 }, (_, h) => `<option value="${h}"${h === l.hora ? ' selected' : ''}>${hh(h)}</option>`).join('');
+    // no "Dia e hora" só valem as horas inteiras
+    const tempos = marcar ? TEMPOS.filter(([v]) => /^\d+$/.test(v)) : TEMPOS;
+    if (marcar && !/^\d+$/.test(l.tempo)) l.tempo = '1';
     return `<div class="lanadm-form">
+      <div class="lanadm-campo">
+        <span class="lanadm-rot">Quando</span>
+        <div class="lanadm-seg">
+          <button type="button" data-acao="lib-quando" data-quando="entrar" aria-pressed="${!marcar}">${icon('play', 16)} Quando entrar</button>
+          <button type="button" data-acao="lib-quando" data-quando="marcar" aria-pressed="${marcar}">${icon('calendario', 16)} Dia e hora</button>
+        </div>
+      </div>
+      ${marcar ? `<div class="lanadm-horas">
+        <label>Dia<select name="marca-dia">${dias}</select></label>
+        <label>Às<select name="marca-hora">${horasSel}</select></label>
+      </div>` : ''}
       <div class="lanadm-campo">
         <label for="lanadm-conta">Para quem</label>
         <input id="lanadm-conta" name="conta" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta" value="${esc(l.conta)}">
@@ -292,7 +324,7 @@ export class LanAdmin {
       <div class="lanadm-campo" id="lanadm-jogo"></div>
       <div class="lanadm-campo">
         <span class="lanadm-rot">Tempo</span>
-        <div class="lanadm-chips">${TEMPOS.map(([v, t]) => `<button type="button" data-acao="lib-tempo" data-tempo="${v}" aria-pressed="${l.tempo === v}"${v === 'novo' ? ' class="largo"' : ''}>${t}</button>`).join('')}</div>
+        <div class="lanadm-chips">${tempos.map(([v, t]) => `<button type="button" data-acao="lib-tempo" data-tempo="${v}" aria-pressed="${l.tempo === v}"${v === 'novo' ? ' class="largo"' : ''}>${t}</button>`).join('')}</div>
       </div>
       <p class="lanadm-explica" id="lanadm-explica"></p>
       <button type="button" class="primary block" data-acao="liberar" id="lanadm-liberar">${icon('play', 16)} Liberar sem pagar</button>
@@ -336,10 +368,17 @@ export class LanAdmin {
     if (!p) return;
     const l = this.lib;
     const conta = l.conta.trim() || 'a conta';
+    const b = this.$('#lanadm-liberar');
+    if (l.quando === 'marcar') {
+      const n = Number(l.tempo) || 1;
+      const nomeDia = l.dia === diaDe(this.agoraDe()) ? 'hoje' : l.dia === diaDe(this.agoraDe() + 86400_000) ? 'amanhã' : `no dia ${l.dia.split('-').reverse().slice(0, 2).join('/')}`;
+      p.textContent = `${conta} fica com o ${MAQ[l.maquina]} ${nomeDia} das ${hh(l.hora)} às ${hh((l.hora + n) % 24 || 24)}, sem pagar. O horário fica travado na agenda e a vez começa sozinha na hora marcada.`;
+      if (b) b.lastChild.textContent = l.conta.trim() ? ` Marcar para ${l.conta.trim()}` : ' Marcar horário';
+      return;
+    }
     p.textContent = l.tempo === 'novo'
       ? `${conta} joga no ${MAQ[l.maquina]} sem hora para acabar, até entrar alguém que ainda tem o teste grátis.`
       : `${conta} ganha ${textoTempo(l.tempo)} no ${MAQ[l.maquina]}. O tempo começa a contar quando a pessoa entrar na sala (se já estiver com a vez, soma no fim).`;
-    const b = this.$('#lanadm-liberar');
     if (b) b.lastChild.textContent = l.conta.trim() ? ` Liberar para ${l.conta.trim()}` : ' Liberar sem pagar';
   }
 
@@ -387,7 +426,8 @@ export class LanAdmin {
         <span class="lanadm-hora">${hora(a.inicio)}<small>${hora(a.fim)}</small></span>
         <span class="lanadm-tag ${a.maquina}">${MAQ[a.maquina]}</span>
         <span class="lanadm-nome"><b>${esc(a.conta)}</b>${a.jogoNome ? `<small>${esc(a.jogoNome)}</small>` : ''}</span>
-        <span class="lanadm-pill ${a.liberado ? 'azul' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.liberado ? 'Liberado' : 'Pago'}</span>
+        <span class="lanadm-pill ${a.liberado ? 'azul' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : 'Pago'}</span>
+        ${a.marcada && a.ids?.length ? `<button type="button" class="ghost-btn small" data-acao="desmarcar" data-ids="${esc(a.ids.join(','))}">Desmarcar</button>` : ''}
       </li>`;
     }
     if (diaAtual) html += '</ul>';
@@ -496,6 +536,10 @@ export class LanAdmin {
       for (const b of this.el.querySelectorAll('[data-acao="lib-tempo"]')) b.setAttribute('aria-pressed', String(b.dataset.tempo === d.tempo));
       return this.textoLiberar();
     }
+    if (a === 'lib-quando') {
+      this.lib.quando = d.quando;
+      return this.renderAba('liberar');
+    }
     if (a === 'lib-conta') {
       this.lib.conta = d.conta;
       const campo = this.$('#lanadm-conta');
@@ -545,6 +589,9 @@ export class LanAdmin {
         this.confirmar = null;
         const r = await this.emitir('lan-encerrar', { maquina: d.m });
         this.toast(r.ok ? `Vez de ${r.conta} no ${r.maquina} encerrada: a máquina ficou livre.` : r.erro || 'Não deu para encerrar.', r.ok ? 'success' : 'error');
+      } else if (a === 'desmarcar') {
+        const r = await this.emitir('lan-desmarcar', { ids: String(d.ids || '').split(',') });
+        this.toast(r.ok ? `Horário de ${r.conta} no ${r.maquina} desmarcado.` : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error');
       } else if (a === 'tirar-fila') {
         const r = await this.emitir('lan-fila-tirar', { maquina: d.m, conta: d.conta });
         this.toast(r.ok ? `${d.conta} saiu da fila do ${MAQ[d.m]}.` : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error');
@@ -571,6 +618,21 @@ export class LanAdmin {
       return this.toast('Escreva o nome da conta (ou toque em quem está na sala).', 'warn');
     }
     const b = this.$('#lanadm-liberar');
+    if (this.lib.quando === 'marcar') {
+      const l = this.lib;
+      if (b) b.disabled = true;
+      const r = await this.emitir('lan-marcar', { conta, maquina: l.maquina, dia: l.dia, hora: l.hora, horas: Number(l.tempo) || 1, jogo: l.maquina === 'pc' ? l.jogo : '' });
+      if (b) b.disabled = false;
+      if (!r?.ok) return this.toast(r?.erro || 'Não deu para marcar.', 'error');
+      const quando = diaDe(r.inicio) === diaDe(this.agoraDe()) ? 'hoje' : new Date(r.inicio).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
+      this.toast(`${r.maquina} marcado para ${r.conta} ${quando} das ${hora(r.inicio)} às ${hora(r.fim)}${r.jogoNome ? `, com ${r.jogoNome}` : ''}.`, 'success', 7000);
+      l.conta = '';
+      const campo = this.$('#lanadm-conta');
+      if (campo) campo.value = '';
+      this.marcarContas();
+      this.textoLiberar();
+      return this.carregar();
+    }
     if (b) b.disabled = true;
     const r = await this.pedirLiberar({ conta, maquina: this.lib.maquina, tempo: this.lib.tempo, jogo: this.lib.maquina === 'pc' ? this.lib.jogo : '' });
     if (b) b.disabled = false;

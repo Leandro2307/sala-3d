@@ -2060,6 +2060,34 @@ function attachSockets(io) {
       }
     });
 
+    // lan house: o dono marca um horário de graça num dia e hora para uma conta (lanhouse.js marcar) e desmarca
+    socket.on('lan-marcar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala marca horário.' });
+      if (!room.config?.lanhouse?.ligada) return r({ ok: false, erro: 'Ligue a lan house primeiro.' });
+      const { conta, maquina, dia, hora, horas, jogo } = obj(msg);
+      try {
+        const res = await lan.marcar({ sala: room.id, conta, maquina, dia, hora, horas, jogo });
+        if (res.ok) avisarLan(room, true);
+        r(res);
+      } catch (err) {
+        console.warn('[lan] marcar', err.message);
+        r({ ok: false, erro: 'Não deu para marcar agora. Tente de novo.' });
+      }
+    });
+    socket.on('lan-desmarcar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala desmarca horário.' });
+      try {
+        const res = await lan.desmarcar(room.id, obj(msg).ids);
+        if (res.ok) avisarLan(room, true);
+        r(res);
+      } catch (err) {
+        console.warn('[lan] desmarcar', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
+      }
+    });
+
     // lan house: o dono encerra a vez de agora numa máquina (lanhouse.js encerrar); em até 5 s o PC
     // da casa tira da sala o que a vez tinha posto (vigiarJogoLan)
     socket.on('lan-encerrar', async (msg, ack) => {
