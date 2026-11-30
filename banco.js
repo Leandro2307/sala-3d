@@ -98,6 +98,13 @@ const TABELAS = [
     fim    BIGINT       NOT NULL,
     PRIMARY KEY (chave)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: o WhatsApp que quem testou e não alugou deixou para receber avisos de promoção (lan.html)
+  `CREATE TABLE IF NOT EXISTS sala3d_whatsapp (
+    conta   VARCHAR(20) NOT NULL,
+    numero  VARCHAR(20) NOT NULL,
+    criado  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (conta)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -109,6 +116,7 @@ const moedasArq = arquivo('moedas.json');
 const contasArq = arquivo('contas.json');
 const reservasArq = arquivo('reservas.json');
 const testesArq = arquivo('testes.json');
+const whatsArq = arquivo('whatsapp.json');
 let pool = null;
 
 async function iniciar() {
@@ -356,6 +364,31 @@ async function apagarTestes(chaves) {
   await pool.query('DELETE FROM sala3d_testes WHERE chave IN (?)', [chaves]);
 }
 
+// a conta já pagou algum aluguel pela Stripe (a 1ª hora mais barata do fim do teste é só para quem nunca pagou)
+async function jaPagou(conta) {
+  const pagou = (r) => r.conta === conta && String(r.sessao || '').startsWith('cs_') && ['paga', 'usada', 'devolver'].includes(r.status);
+  if (!pool) return Object.values(reservasArq.mapa).some(pagou);
+  const [linhas] = await pool.query("SELECT 1 FROM sala3d_reservas WHERE conta = ? AND sessao LIKE 'cs\\_%' AND status IN ('paga', 'usada', 'devolver') LIMIT 1", [conta]);
+  return linhas.length > 0;
+}
+
+// WhatsApp para avisos de promoção: guardar (numero '' apaga) e a lista para o dono [{ conta, numero, criado }]
+async function salvarWhatsapp(conta, numero) {
+  if (!pool) {
+    if (numero) whatsArq.mapa[conta] = { numero, criado: Date.now() };
+    else delete whatsArq.mapa[conta];
+    whatsArq.salvar();
+    return;
+  }
+  if (numero) await pool.query('INSERT INTO sala3d_whatsapp (conta, numero) VALUES (?, ?) ON DUPLICATE KEY UPDATE numero = VALUES(numero)', [conta, numero]);
+  else await pool.query('DELETE FROM sala3d_whatsapp WHERE conta = ?', [conta]);
+}
+async function listarWhatsapp() {
+  if (!pool) return Object.entries(whatsArq.mapa).map(([conta, v]) => ({ conta, numero: v.numero, criado: v.criado })).sort((a, b) => b.criado - a.criado);
+  const [linhas] = await pool.query('SELECT conta, numero, UNIX_TIMESTAMP(criado) * 1000 AS criado FROM sala3d_whatsapp ORDER BY criado DESC LIMIT 500');
+  return linhas.map((l) => ({ ...l, criado: Number(l.criado) }));
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -364,10 +397,11 @@ async function encerrar() {
   contasArq.agora();
   reservasArq.agora();
   testesArq.agora();
+  whatsArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, encerrar };

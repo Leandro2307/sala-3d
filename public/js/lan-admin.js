@@ -440,6 +440,11 @@ export class LanAdmin {
           <button type="button" class="secondary small" data-acao="novo-teste-campo">Dar outro teste</button>
         </div>
         <div id="lanadm-testes"></div>
+      </div>
+      <div class="lanadm-bloco">
+        <h3>${icon('users', 16)} WhatsApp para promoções</h3>
+        <small class="lanadm-dica">Quem testou e não alugou na hora pode deixar o número para receber aviso de promoção.</small>
+        <div id="lanadm-whats"></div>
       </div>`;
   }
 
@@ -454,6 +459,15 @@ export class LanAdmin {
           <button type="button" class="ghost-btn small" data-acao="novo-teste" data-conta="${esc(t.conta)}">Dar outro</button>
         </li>`).join('')}</ul>`
       : `<small class="lanadm-nada">${this.painel ? 'Ninguém usou ainda.' : 'Carregando…'}</small>`;
+    const whats = this.$('#lanadm-whats');
+    if (!whats) return;
+    const nums = this.painel?.whatsapp || [];
+    whats.innerHTML = nums.length
+      ? `<ul class="lanadm-lista">${nums.map((w) => `<li>
+          <span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)}</span>
+          <a class="ghost-btn small" href="https://wa.me/55${esc(w.numero)}" target="_blank" rel="noopener">Abrir</a>
+        </li>`).join('')}</ul>`
+      : `<small class="lanadm-nada">${this.painel ? 'Ninguém deixou ainda.' : 'Carregando…'}</small>`;
   }
 
   // o contador e a barra de cada vez, a cada segundo (sem desenhar a aba de novo)

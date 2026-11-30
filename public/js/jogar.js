@@ -975,6 +975,7 @@ setInterval(async () => {
 let lanDif = 0;
 let lanEraMinha = new Set();
 let meuTesteLan = null;
+let maqTesteLan = null; // a máquina em que eu testei
 let pediuAluguelEm = 0;
 let tirandoDoJogo = false;
 const avisouFim = new Set();
@@ -1151,6 +1152,8 @@ function aplicarLan(e) {
   lanEraMinha = agora;
   lanEraAberta = new Set([...agora].filter((m) => st.lan[m]?.aberta));
   const fimTeste = st.lan?.teste?.[st.selfId] || null;
+  // a máquina do meu teste: no fim, o aluguel abre nela, no "Jogar agora" (com a 1ª hora mais barata)
+  if (fimTeste) maqTesteLan = Object.keys(NOME_MAQ).find((k) => st.lan?.[k]?.teste?.ids?.includes(st.selfId)) || maqTesteLan;
   if (fimTeste && !meuTesteLan) {
     toast(`Teste grátis: você tem ${minTeste()} min para jogar. Depois, é só alugar o PC ou o PS5.`, 'info', 7000);
     diagJogo.marcar('lan: teste grátis começou', { faltaS: falta(fimTeste).s, maquina: st.alvo ? maquinaDaTela(st.alvo.sh) : null });
@@ -1160,7 +1163,7 @@ function aplicarLan(e) {
     pediuAluguelEm = Date.now();
     toast(`Seu teste grátis de ${minTeste()} min acabou. Para continuar jogando, alugue o PC ou o PS5.`, 'warn', 10000);
     tirarDoJogo();
-    abrirAluguel();
+    abrirAluguel(maqTesteLan ? { maquina: maqTesteLan, agora: true } : null);
   }
   meuTesteLan = fimTeste;
   // acabou a vez, ou alguém alugou a máquina que estava livre

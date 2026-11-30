@@ -37,6 +37,9 @@
   .ja-horas b { min-width: 34px; text-align: center; }
   .ja-horas button { font-size: 18px; padding: 2px 12px; }
   .ja-ou { margin: 0 0 8px; }
+  /* a 1ª hora mais barata logo depois do teste grátis */
+  .ja-promo { justify-self: start; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12.5px; font-weight: 700; }
+  .ja-promo[hidden] { display: none; }
   /* PS5: a pergunta da dublagem, logo antes de pagar */
   label.dublagem { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; color: var(--text); font-size: 13.5px; cursor: pointer; }
   label.dublagem[hidden] { display: none; }
@@ -204,7 +207,7 @@
       <span class="agora" id="agora"></span>
     </div>
     <div class="ja" id="ja" hidden>
-      <div class="ja-txt"><b>Jogar agora</b><small id="ja-quando"></small></div>
+      <div class="ja-txt"><b>Jogar agora</b><span class="ja-promo" id="ja-promo" hidden></span><small id="ja-quando"></small></div>
       <div class="ja-horas">
         <button type="button" class="link" id="ja-menos" aria-label="Menos uma hora">−</button>
         <b id="ja-n">1 h</b>
@@ -225,6 +228,15 @@
       <span id="resumo" class="sub"></span>
       <button type="button" class="primary" id="pagar" disabled>Pagar</button>
     </div>
+  </section>
+
+  <section class="card" id="whats" hidden>
+    <h2>Quer saber das promoções?</h2>
+    <p class="sub" style="margin:-4px 0 10px">Deixe o seu WhatsApp e o dono da sala avisa quando tiver hora mais barata. É opcional.</p>
+    <form id="form-whats" class="row">
+      <label style="flex:1 1 180px">WhatsApp com DDD <input name="numero" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="11 91234-5678" maxlength="20" required></label>
+      <div class="row"><button type="submit">Quero receber</button><button type="button" class="link" id="whats-nao">Agora não</button></div>
+    </form>
   </section>
 
   <section class="card" id="minhas" hidden>
@@ -318,6 +330,7 @@
     $('#login').hidden = !!conta;
     $('#conta').hidden = !conta;
     $('#minhas').hidden = !conta;
+    if (!conta) $('#whats').hidden = true;
     if (conta) {
       $('#conta-nome').textContent = conta.nome;
       $('#conta-avatar').textContent = (conta.nome || '?').trim()[0] || '?';
@@ -365,7 +378,7 @@
     guardarConta({ ...conta, token: r.token });
     form.reset();
     mostrarFormSenha(false, false);
-    aviso(nova ? 'Senha criada: use o seu nome e essa senha para entrar de outros aparelhos. Agora é só pagar.' : 'Senha trocada.', 'ok');
+    aviso(nova ? 'Senha criada: as suas horas estão guardadas. Para entrar de outro aparelho, use o seu nome e essa senha.' : 'Senha trocada.', 'ok');
   });
 
   // ------------------------------------------------ dias e horas
@@ -409,8 +422,13 @@
     const limite = j.livreAte ? `livre até as ${hm(j.livreAte)}${diaDiferente(j.livreAte) ? ` de ${dataCurta(j.livreAte)}` : ''}` : `livre sem limite${j.dia24 ? ' · aberto 24 h' : ''}`;
     $('#ja-quando').textContent = `Das ${hm(j.inicio)} às ${hm(j.inicio + jaN * 3600_000)} · começa 1 min depois de pagar · ${limite}`;
     const p = j.preco || dados.preco;
+    // logo depois do teste grátis: a 1ª hora mais barata por alguns minutos (lanhouse.js promoDe)
+    const promo = conta && j.promo && j.promo.ate > Date.now() && p ? j.promo : null;
+    $('#ja-promo').hidden = !promo;
+    if (promo) $('#ja-promo').textContent = `1ª hora por ${dinheiro(promo.valor, p.moeda)} · só até as ${hm(promo.ate)}`;
+    const total = p ? (promo ? promo.valor + p.valor * (jaN - 1) : p.valor * jaN) : 0;
     const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
-    $('#ja-pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : p ? `Pagar ${dinheiro(p.valor * jaN, p.moeda)} e jogar` : 'Pagar e jogar';
+    $('#ja-pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : p ? `Pagar ${dinheiro(total, p.moeda)} e jogar` : 'Pagar e jogar';
     $('#ja-pagar').disabled = !!faltaJogo;
   }
   $('#ja-menos').addEventListener('click', () => { jaN--; desenharJa(); });
@@ -499,12 +517,35 @@
     for (const h of r.horas) if (h.estado === 'esperando') livres.add(h.inicio);
     for (const i of [...escolhidas]) if (!livres.has(i) && r.horas.some((h) => h.inicio === i)) escolhidas.delete(i);
     if (!r.pagar) aviso('O pagamento ainda não foi configurado no servidor (STRIPE_KEY).', 'info');
+    mostrarWhats(r.pedirWhats);
     desenharDias();
     desenharHoras();
     resumo();
     carregarMinhas();
     carregarAgora();
   }
+  // ------------------------------------------------ WhatsApp para promoções (testou e ainda não alugou)
+  const WHATS = 'sala3d-lan-whats'; // a conta que já respondeu (deixou o número ou "agora não") neste aparelho
+  const whatsRespondido = () => { try { return localStorage.getItem(WHATS) === conta?.nome; } catch { return false; } };
+  function mostrarWhats(pedir) {
+    $('#whats').hidden = !(pedir && conta && !whatsRespondido());
+  }
+  function respondeuWhats() {
+    try { localStorage.setItem(WHATS, conta?.nome || ''); } catch { /* sem storage */ }
+    $('#whats').hidden = true;
+  }
+  $('#form-whats').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const r = await post('/lan/whatsapp', { token: conta?.token, numero: f.elements.numero.value });
+    if (sairPorLogin(r)) return;
+    if (!r.ok) return aviso(r.erro, 'erro');
+    f.reset();
+    respondeuWhats();
+    aviso('Pronto! Quando tiver promoção, você recebe no WhatsApp.', 'ok');
+  });
+  $('#whats-nao').addEventListener('click', respondeuWhats);
+
   async function carregarMinhas() {
     if (!conta) return;
     const r = await post('/lan/minhas', { token: conta.token });
@@ -513,6 +554,16 @@
     $('#minhas-lista').innerHTML = r.lista.length
       ? r.lista.map((m) => `<li><span><b>${m.maquina}</b>${m.jogo ? ` · ${esc(m.jogo)}` : ''} · ${dataBr(m.dia)} · ${hh(m.hora)}–${m.fimCedo ? hm(m.fimCedo) : hh((m.hora + 1) % 24)}${m.sala !== sala ? ` · sala ${m.sala}` : ''}</span><span class="tag ${m.status === 'paga' ? '' : 'esperando'}">${m.status === 'paga' ? 'pago' : m.status === 'devolver' ? 'pago tarde: será devolvido' : 'aguardando pagamento'}</span></li>`).join('')
       : '<li class="vazia">Nenhuma reserva ainda. Escolha a máquina e o horário acima.</li>';
+    // pagou entrando só com o nome: pede a senha agora (antes de 2026-11-30 era antes de pagar)
+    if (r.lista.some((m) => m.status === 'paga')) pedirSenhaDepois();
+  }
+  const semSenha = () => !!conta?.token?.endsWith(':s');
+  let pediuSenha = false;
+  function pedirSenhaDepois() {
+    if (!semSenha() || pediuSenha) return;
+    pediuSenha = true;
+    mostrarFormSenha(true);
+    $('#form-senha').scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
 
   $('#dias').addEventListener('click', (e) => {
@@ -621,12 +672,6 @@
     const aba = embed ? window.open('', '_blank') : null;
     const r = await post('/lan/reservar', { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
     botao.disabled = false;
-    // entrou só com o nome (teste grátis): cria a senha antes de pagar
-    if (r.erro === 'senha') {
-      aba?.close();
-      mostrarFormSenha(true);
-      return aviso('Para alugar, crie uma senha para a sua conta (assim só você usa as horas pagas).', 'info');
-    }
     if (sairPorLogin(r) || !r.ok) {
       aba?.close();
       if (r.ok === false && r.erro !== 'login') aviso(r.erro, 'erro');
@@ -664,6 +709,12 @@
       return setTimeout(() => confirmar(sessao, tentativa + 1), 3000);
     } else {
       aviso(r.erro || 'O pagamento ainda não foi confirmado. Assim que a Stripe confirmar, o horário fica seu — veja em "Minhas reservas".', 'info');
+    }
+    // pagou entrando só com o nome: a senha agora, para ninguém usar as horas pelo nome
+    if (r.ok && r.status === 'paga' && semSenha()) {
+      pedirSenhaDepois();
+      const a = $('#aviso');
+      a.textContent += ' Agora crie uma senha aqui em cima: assim só você usa essas horas.';
     }
     history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}`);
     carregar();

@@ -31,6 +31,10 @@ const maquinaDe = (m) => (Object.hasOwn(MAQUINAS, m) ? m : 'pc');
 const ESPERA_CHECKOUT = 31 * 60_000; // a Stripe exige pelo menos 30 min até a sessão expirar
 const PIX_MS = 10 * 60_000; // validade do código Pix (o padrão da Stripe é 4 h: seguraria a hora à toa)
 const FOLGA_PIX = 60_000; // o Pix pago no último segundo ainda chega a tempo
+// Fim do teste grátis (2026-11-30): quem nunca pagou paga a 1ª hora do "Jogar agora" por R$ 9,90 até 10 min
+// depois do teste acabar (as outras horas no preço normal). Nunca acima do preço normal.
+const PROMO_CENTAVOS = 990;
+const PROMO_MS = 10 * 60_000;
 const VIGIA_MS = 15 * 60_000; // checkout já solto: ainda confere este tempo se caiu um pagamento atrasado
 const TOKEN_DIAS = 30;
 // Teste grátis: com a máquina sem ninguém alugado, cada pessoa joga 2 min uma vez só. O tempo conta
@@ -145,6 +149,26 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return fim;
   }
 
+  // A 1ª hora mais barata do fim do teste: { valor, ate } se a conta usou o teste nesta sala, o teste acabou há
+  // menos de PROMO_MS (ou ainda corre) e ela nunca pagou nada. precoNormal: o centavo da hora do "Jogar agora".
+  async function promoDe(sala, conta, precoNormal, agora = Date.now()) {
+    const t = conta ? testes.get(`${sala}|c:${conta}`) : null;
+    if (!t || !(agora < t.fim + PROMO_MS) || !(PROMO_CENTAVOS < precoNormal)) return null;
+    if (await jaPagou(conta)) return null;
+    return { valor: PROMO_CENTAVOS, ate: t.fim + PROMO_MS };
+  }
+  // a conta já pagou algum aluguel (guardado por 1 min: a agenda pergunta a cada minuto). Sem conseguir ler o
+  // banco, conta como paga (sem promoção e sem pedir o WhatsApp)
+  const pagouCache = new Map();
+  async function jaPagou(conta, agora = Date.now()) {
+    const c = pagouCache.get(conta);
+    if (c && c.ate > agora) return c.pagou;
+    let pagou = true;
+    try { pagou = banco.jaPagou ? await banco.jaPagou(conta) : false; } catch { /* fica como paga */ }
+    pagouCache.set(conta, { pagou, ate: agora + 60_000 });
+    return pagou;
+  }
+
   // ---------------------------------------------------------- reservas
   // a hora está tomada por uma paga ou por alguém que está no checkout agora
   // (o teste curto do dono que já acabou não segura mais nada: antes, depois de um reinício do servidor,
@@ -240,6 +264,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     for (const r of lista) {
       if (r.status === status) continue;
       r.status = status;
+      if (status === 'paga') pagouCache.delete(r.conta); // a promoção do fim do teste acaba aqui
       await guardar(r);
       console.log(`[lan] ${r.sala} ${MAQUINAS[maquinaDe(r.maquina)]} ${diaDe(r.inicio)} ${horaDe(r.inicio)}h (${r.conta}): ${status}`);
     }
@@ -436,6 +461,22 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       res.json({ ok: true, token: tokenDe(nome) });
     });
 
+    // WhatsApp para avisos de promoção (opcional, quem testou e não alugou): DDD + número, sem o 55
+    app.post('/lan/whatsapp', json, async (req, res) => {
+      const nome = await contaValida(req.body?.token);
+      if (!nome) return res.json({ ok: false, erro: 'login' });
+      let n = String(req.body?.numero ?? '').replace(/\D/g, '');
+      if (n.length >= 12 && n.startsWith('55')) n = n.slice(2);
+      if (n && !/^[1-9]\d{9,10}$/.test(n)) return res.json({ ok: false, erro: 'Digite o DDD e o número, por exemplo 11 91234-5678.' });
+      try {
+        await banco.salvarWhatsapp(nome, n);
+      } catch (err) {
+        console.warn('[lan] whatsapp', err.code || err.message);
+        return res.json({ ok: false, erro: 'Não deu para guardar agora. Tente de novo.' });
+      }
+      res.json({ ok: true, numero: n });
+    });
+
     // os horários de um dia: livre, ocupado, meu (pago), esperando (meu, no checkout) ou passado
     app.post('/lan/horarios', json, async (req, res) => {
       const b = req.body || {};
@@ -465,8 +506,12 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       // fora da janela do jogar agora: a hora cheia que vale (a de agora antes das xx:10, a próxima a partir das xx:50)
       const sug = horaSugerida(agora);
       const sugerida = sug != null && !daHora(sala, maquina, sug, agora) && horaDe(sug) >= cfg.abre && horaDe(sug) < cfg.fecha ? sug : null;
-      const jogarAgora = lim.max ? { inicio: inicioAgora(agora), max: lim.max, livreAte: lim.livreAte, dia24: lim.dia24, preco: pAgora && { valor: pAgora.valor, moeda: pAgora.moeda } } : null;
-      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
+      // a 1ª hora mais barata para quem acabou de testar (promoDe)
+      const promo = pAgora ? await promoDe(sala, conta, pAgora.valor, agora) : null;
+      const jogarAgora = lim.max ? { inicio: inicioAgora(agora), max: lim.max, livreAte: lim.livreAte, dia24: lim.dia24, preco: pAgora && { valor: pAgora.valor, moeda: pAgora.moeda }, promo } : null;
+      // testou e nunca pagou: a página oferece deixar o WhatsApp para avisos de promoção (lan.html)
+      const pedirWhats = !!conta && testes.has(`${sala}|c:${conta}`) && !(await jaPagou(conta, agora));
+      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
     });
 
     // os jogos do PC da casa, para escolher ao alugar o PC
@@ -492,8 +537,8 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const b = req.body || {};
       const conta = await contaValida(b.token);
       if (!conta) return res.json({ ok: false, erro: 'login' });
-      // entrou só com o nome (teste grátis): para alugar, cria a senha antes (lan.html mostra o campo)
-      if (lerToken(b.token).semSenha) return res.json({ ok: false, erro: 'senha' });
+      // Entrou só com o nome (teste grátis): paga assim mesmo, e a senha é pedida depois do pagamento (lan.html
+      // confirmar). Antes (até 2026-11-30) a senha vinha antes de pagar: uma tela a mais no meio da compra.
       if (!CHAVE) return res.json({ ok: false, erro: 'O pagamento ainda não foi configurado nesta sala.' });
       const sala = idDaSala(b.sala);
       const maquina = maquinaDe(b.maquina);
@@ -581,10 +626,21 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         const hm = (ms) => new Date(ms + FUSO * HORA).toISOString().slice(11, 16);
         const quando = plano ? `${diaDe(plano.inicio).split('-').reverse().slice(0, 2).join('/')} ${hm(plano.inicio)}–${hm(plano.fim)} (agora)`
           : inicios.sort((a, c) => a - c).map((i) => `${diaDe(i).split('-').reverse().slice(0, 2).join('/')} ${horaDe(i)}h`).join(', ');
+        // jogar agora logo depois do teste: a 1ª hora pelo preço da promoção (promoDe), o resto no normal
+        const promo = plano ? await promoDe(sala, conta, p.valor, agora) : null;
+        const itens = promo
+          ? {
+            'line_items[0][price_data][currency]': p.moeda,
+            'line_items[0][price_data][product]': PRODUTO_AGORA,
+            'line_items[0][price_data][unit_amount]': String(promo.valor),
+            'line_items[0][quantity]': '1',
+            ...(nAgora > 1 ? { 'line_items[1][price]': p.id, 'line_items[1][quantity]': String(nAgora - 1) } : {}),
+            'metadata[promo]': `1ª hora ${(promo.valor / 100).toFixed(2).replace('.', ',')}`,
+          }
+          : { 'line_items[0][price]': p.id, 'line_items[0][quantity]': String(nAgora || lista.length) };
         const s = await stripe('POST', 'checkout/sessions', {
           mode: 'payment',
-          'line_items[0][price]': p.id,
-          'line_items[0][quantity]': String(nAgora || lista.length),
+          ...itens,
           success_url: `${volta}&pago={CHECKOUT_SESSION_ID}`,
           cancel_url: `${volta}&cancelado=1`,
           expires_at: String(Math.floor((agora + ESPERA_CHECKOUT) / 1000)),
@@ -797,7 +853,8 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         return { valor: p.valor, moeda: p.moeda };
       } catch { return null; }
     };
-    return { agenda, pagando, esperando, testes: testesRecentes, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+    const whatsapp = banco.listarWhatsapp ? await banco.listarWhatsapp().catch(() => []) : [];
+    return { agenda, pagando, esperando, testes: testesRecentes, whatsapp, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
   }
 
   // o dono desfaz um tempo liberado que ainda não começou (a pessoa não entrou)
