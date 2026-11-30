@@ -28,6 +28,9 @@ const CONFIRMA_MS = 6000;
 const CONFIRMA_OSCILA_MS = 8000; // celular, TURN ou longe: a rede muda mais, olha por mais tempo
 const CONFIRMA_VEZES = 3;
 const QUEDA = 0.75; // a confirmação não passou: a próxima é com esta fração
+const QUEDA_PERDA = 5; // % perdidos na confirmação: a rede caiu (e não só oscilou)
+const PIOROU_FRACAO = 0.6; // a rede caiu no meio: o teto não desce abaixo disto do que a rampa passou limpo
+const PIOROU_PAUSA_MS = 3000; // e a mesma banda é conferida de novo depois disto
 const ALVO_MIN = 12_000; // testa pelo menos até aqui
 const ALVO_MAX = 26_000;
 const CODEC_MS = 1600;
@@ -151,6 +154,7 @@ export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false } 
   let bom = 0;
   let ruim = null;
   let ultimo = null;
+  let limpo = null; // o maior degrau da rampa que passou: { kbps, rttMs }
   for (const kbps of rampa) {
     let r = yield { kbps, ms: DEGRAU_MS };
     ultimo = r;
@@ -161,6 +165,7 @@ export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false } 
       break;
     }
     bom = kbps;
+    limpo = { kbps, rttMs: r.rttMs ?? null };
   }
   if (!bom) return { tetoKbps: Math.max(800, Math.round(Math.min(RAMPA[0], ultimo?.chegouKbps || 0) * 0.8)), livre: false, confirma: ultimo };
   // entre o último que passou e o que não passou tem um passo grande: tenta o meio
@@ -172,14 +177,30 @@ export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false } 
   let alvo = ruim ? Math.round(bom * 0.95) : bom;
   let livre = !ruim && alvo === topo;
   let confirma = null;
+  let piorou = false;
+  let deNovo = false;
+  let conferiu = false; // a mesma banda conferida de novo depois de uma queda (uma vez só)
   for (let i = 0; i < CONFIRMA_VEZES; i++) {
-    confirma = yield { kbps: alvo, ms: oscila || longe ? CONFIRMA_OSCILA_MS : CONFIRMA_MS, confirma: true, jogo: true };
-    if (confirma.ok) return { tetoKbps: alvo, livre, confirma };
+    confirma = yield { kbps: alvo, ms: oscila || longe ? CONFIRMA_OSCILA_MS : CONFIRMA_MS, confirma: true, jogo: true, ...(deNovo ? { deNovo: true, pausaMs: PIOROU_PAUSA_MS } : {}) };
+    if (confirma.ok) return { tetoKbps: alvo, livre, confirma, ...(piorou ? { piorou, limpo } : {}) };
     livre = false;
+    // A rede caiu no meio (perdeu pacotes ou cortou numa banda que a rampa acabou de passar limpa): é a rede de
+    // agora, não o que o caminho leva. Confere a mesma banda mais uma vez antes de descer
+    const caiu = !!limpo && alvo <= limpo.kbps && queda(confirma);
+    if (caiu) piorou = true;
+    deNovo = caiu && !conferiu;
+    if (deNovo) { conferiu = true; i--; continue; }
     alvo = Math.max(1200, Math.round(alvo * QUEDA));
   }
+  // nada confirmou, mas a rede só caiu depois de a rampa passar limpa: o teto não desce abaixo de PIOROU_FRACAO
+  // do que passou (2026-11-30, ArTucunaré: 9 Mbps limpos e um teto de 1,6 que durou o jogo inteiro). No jogo,
+  // a banda desce sozinha se precisar; o teto baixo era o que não subia mais
+  if (piorou) return { tetoKbps: Math.max(alvo, Math.round(limpo.kbps * PIOROU_FRACAO)), livre: false, confirma, piorou, limpo };
   return { tetoKbps: alvo, livre: false, confirma };
 }
+
+// a confirmação não passou por perder pacotes ou cortar (e não só por oscilar)
+const queda = (r) => !r.ok && ((r.perdaPct ?? 0) > QUEDA_PERDA || !!r.corte || (r.jogo?.perdidosPct ?? 0) > QUEDA_PERDA);
 
 // um codec serve? c: { codec, quadros, saiu, decP50, decP95, codP50, segurando } do passo 2
 const serve = (c) => !!c && !c.erro && c.quadros >= 20 && c.saiu >= c.quadros * 0.9 && c.decP95 <= 25 && (c.codP95 ?? 0) <= 25 && !c.segurando;
@@ -223,6 +244,10 @@ export function escolherCaminho({ direto, turn }) {
   const d = custoDoCaminho(direto);
   const t = custoDoCaminho(turn);
   if (t == null) return { caminho: 'direto', custos: { direto: d, turn: t }, porque: turn ? 'o TURN não mediu' : 'o direto é bom' };
+  // a rede de quem joga caiu no meio do direto e o TURN foi medido logo depois, na mesma hora ruim: só ganha se levar
+  // pelo menos o que o direto passou limpo antes de cair (2026-11-30: direto 9 Mbps limpo a 39 ms, TURN 1,6 Mbps)
+  const limpo = direto?.banda?.piorou && direto.banda.limpo;
+  if (limpo && turn.banda.tetoKbps < limpo.kbps * 0.8) return { caminho: 'direto', custos: { direto: d, turn: t }, porque: `o direto levou ${fmt(limpo.kbps)} antes de a rede cair; o TURN, medido depois, não leva isso` };
   if (d == null || t < d * 0.8 - 10) return { caminho: 'turn', custos: { direto: d, turn: t }, porque: 'pelo servidor (TURN) chega bem mais rápido' };
   return { caminho: 'direto', custos: { direto: d, turn: t }, porque: 'o direto é melhor ou parecido' };
 }
@@ -254,7 +279,7 @@ export function escolher({ banda: medida, h264 = null, h265 = null, ps5 = null, 
 }
 
 // A nota da conexão (0 a 100), para quem joga entender, e o que dá para fazer. Só orienta: quem decide é escolher().
-export function avaliarConexao({ rttMs, confirma, tetoKbps, livre, rota, relay = false, ps5Saude = null, telaHz = null, wifi = false, travouLa = 0, travouAqui = 0 }) {
+export function avaliarConexao({ rttMs, confirma, tetoKbps, livre, rota, relay = false, ps5Saude = null, telaHz = null, wifi = false, travouLa = 0, travouAqui = 0, piorou = false }) {
   const j = confirma?.jogo;
   const tremido = j?.tremidoMs ?? confirma?.tremidoMs ?? 20;
   let n = 100;
@@ -272,7 +297,9 @@ export function avaliarConexao({ rttMs, confirma, tetoKbps, livre, rota, relay =
   if (travouAqui > 250) dicas.push('Este aparelho engasgou durante o teste: feche outras abas e programas.');
   if (wifi && ((j?.travadas || 0) > 0 || tremido > 12)) dicas.push('O Wi-Fi está oscilando: no cabo, ou mais perto do roteador, fica melhor.');
   if (rttMs > 100) dicas.push('A distância pesa: a imagem fica boa, mas o comando demora um pouco mais.');
-  if (!livre && tetoKbps < 6000) dicas.push('A velocidade está baixa: pausar downloads e vídeos na rede ajuda.');
+  // a rede estava boa e caiu por alguns segundos no meio do teste (escolher não desce o teto por isso)
+  if (piorou) dicas.push('A internet daqui falhou por alguns segundos no meio do teste (antes estava boa): Wi-Fi longe do roteador ou alguém usando a rede. O jogo começa com cuidado e sobe a imagem sozinho se a rede deixar.');
+  else if (!livre && tetoKbps < 6000) dicas.push('A velocidade está baixa: pausar downloads e vídeos na rede ajuda.');
   if (telaHz && telaHz < 55) dicas.push(`A tela deste aparelho está a ${telaHz} quadros por segundo: ligue o carregador ou o modo de desempenho.`);
   return { nota, nivel, rotulo, dicas };
 }
@@ -633,6 +660,8 @@ export class TesteJoga {
         return { iceRttMs: rede?.rttMs ?? null, familia: rede?.familia ?? null, par: rede?.par ?? null };
       } });
       direto.rttMs = r1(pct(t.rtts.slice(-12), 0.5));
+      // a rede caiu no fim: a ida e volta de agora é a da queda; a do jogo deve ser a de antes dela
+      if (direto.banda.piorou && direto.banda.limpo?.rttMs > 0) direto.rttMs = Math.min(direto.rttMs, r1(direto.banda.limpo.rttMs));
       // o TURN: outra conexão, com o mesmo teste
       let turn = null;
       tab.turn = null;
@@ -687,12 +716,13 @@ export class TesteJoga {
         rotaPorque: qual.porque,
         rotaCustos: qual.custos,
         jaTurn: noTurn,
-        nota: avaliarConexao({ rttMs: usado.rttMs, confirma: banda.confirma, tetoKbps: banda.tetoKbps, livre: banda.livre, rota: qual.caminho, ps5Saude: ola.ps5?.saude, telaHz: hz, wifi, travouLa: pior('travouLaMs'), travouAqui: pior('travouAquiMs') }),
+        nota: avaliarConexao({ rttMs: usado.rttMs, confirma: banda.confirma, tetoKbps: banda.tetoKbps, livre: banda.livre, rota: qual.caminho, ps5Saude: ola.ps5?.saude, telaHz: hz, wifi, travouLa: pior('travouLaMs'), travouAqui: pior('travouAquiMs'), piorou: !!banda.piorou }),
         previsto: preverJogo({ rttMs: usado.rttMs, confirma: banda.confirma, modo: escolha.modo, rapido, decMs }),
         telaHz: hz,
         wifi,
         trocarRota: qual.caminho === 'turn' && !noTurn, // a conexão do jogo precisa passar para o TURN
         confirmou: !!banda.confirma?.ok,
+        piorou: banda.piorou ? { limpoKbps: banda.limpo.kbps, limpoRttMs: banda.limpo.rttMs } : null, // a rede caiu no meio do teste
         direto: { rttMs: direto.rttMs, tetoKbps: direto.banda.tetoKbps, livre: direto.banda.livre, tremidoMs: direto.banda.confirma?.jogo?.tremidoMs ?? direto.banda.confirma?.tremidoMs ?? null, jogo: direto.banda.confirma?.jogo ?? null },
         turn: tab.turn,
         // o caminho trocou sozinho durante o teste (2026-11-25: de 8 para 50 ms, sem motivo conhecido)
@@ -763,7 +793,7 @@ export class TesteJoga {
       degraus.push(r);
       p = plano.next(r);
       // o caminho que cortou leva ~1 s para voltar: o próximo degrau não paga por este
-      if (!p.done && !r.ok) await com(esperar(RECUPERA_MS));
+      if (!p.done && !r.ok) await com(esperar(p.value.pausaMs ?? RECUPERA_MS));
     }
     return p.value;
   }

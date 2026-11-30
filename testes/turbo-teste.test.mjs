@@ -454,3 +454,58 @@ test('MemoriaTeste: uma vez por dia — o de hoje vale com outra ida e volta, e 
   assert.equal(amanha.doDia('lokao'), null);
   assert.equal(amanha.pulouHoje('outro'), false);
 });
+
+// ------------------------------------------------------------ a rede que cai no meio do teste
+// 2026-11-30 10:32, ArTucunaré (celular): 3, 6 e 9 Mbps limpos a 39 ms; 12 e 10,5 com fila; a confirmação a 8,55
+// oscilou e, dali em diante, a rede dele perdeu 41–60% por ~20 s. O teste desceu até 4,8, mediu o TURN na mesma hora
+// ruim (1,6 Mbps) e o jogo inteiro ficou preso em 1,6 pelo servidor.
+function rodarCaso(resposta) {
+  const g = planoDaBanda({ ps5Kbps: 20000 });
+  const passos = [];
+  let p = g.next();
+  while (!p.done) { passos.push(p.value); p = g.next(resposta(p.value, passos.length)); assert.ok(passos.length < 30); }
+  return { r: p.value, passos };
+}
+const limpoDe = (kbps) => ({ ok: true, chegouKbps: kbps, perdaPct: 0, tremidoMs: 10, buracoMs: 30, rttMs: 39 });
+const fila = (kbps) => ({ ok: false, chegouKbps: kbps * 0.9, perdaPct: 0, tremidoMs: 300, buracoMs: 100, rttMs: 60, porque: 'fila' });
+const caiu = (kbps) => ({ ok: false, chegouKbps: kbps * 0.5, perdaPct: 45, corte: true, tremidoMs: 1600, buracoMs: 500, rttMs: 190, jogo: { perdidosPct: 45, travadas: 3 } });
+
+test('a rede cai no meio da confirmação: confere de novo e o teto não desce abaixo de 60% do que passou limpo', () => {
+  const { r, passos } = rodarCaso((d) => (!d.confirma ? (d.kbps <= 9000 ? limpoDe(d.kbps) : fila(d.kbps)) : d.kbps > 7000 ? { ...fila(d.kbps), jogo: { perdidosPct: 0, travadas: 2 } } : caiu(d.kbps)));
+  assert.equal(r.piorou, true);
+  assert.deepEqual(r.limpo, { kbps: 9000, rttMs: 39 });
+  assert.ok(r.tetoKbps >= 5400, String(r.tetoKbps));
+  const conf = passos.filter((d) => d.confirma);
+  assert.ok(conf.some((d) => d.deNovo && d.pausaMs >= 3000), JSON.stringify(conf));
+  assert.ok(conf.length <= 4, String(conf.length));
+});
+
+test('a rede cai e volta: a segunda conferência passa na mesma banda', () => {
+  let quedas = 0;
+  const { r } = rodarCaso((d) => (!d.confirma ? (d.kbps <= 9000 ? limpoDe(d.kbps) : fila(d.kbps)) : !quedas++ ? caiu(d.kbps) : limpoDe(d.kbps)));
+  assert.equal(r.tetoKbps, 8550);
+  assert.equal(r.confirma.ok, true);
+  assert.equal(r.piorou, true);
+});
+
+test('só oscilar (sem perder pacotes) desce como antes', () => {
+  const { r } = rodarCaso((d) => (!d.confirma ? (d.kbps <= 9000 ? limpoDe(d.kbps) : fila(d.kbps)) : { ...fila(d.kbps), jogo: { perdidosPct: 0, travadas: 3 } }));
+  assert.equal(r.piorou, undefined);
+  assert.ok(r.tetoKbps < 4000, String(r.tetoKbps));
+});
+
+test('caminho: com a rede caída no meio do direto, o TURN medido depois só ganha se levar o que o direto passou limpo', () => {
+  const direto = { rttMs: 39, banda: { tetoKbps: 5400, livre: false, piorou: true, limpo: { kbps: 9000, rttMs: 39 }, confirma: { ok: false, tremidoMs: 411, perdaPct: 60, buracoMs: 450, jogo: { tremidoMs: 411, travadas: 16, perdidosPct: 70 } } } };
+  const turn = (teto) => ({ rttMs: 180, banda: { tetoKbps: teto, livre: false, confirma: { ok: false, tremidoMs: 190, perdaPct: 0, buracoMs: 100 } } });
+  const q = escolherCaminho({ direto, turn: turn(1637) });
+  assert.equal(q.caminho, 'direto');
+  assert.match(q.porque, /antes de a rede cair/);
+  // sem a queda, o mesmo direto ruim perde para um TURN bom, como antes
+  assert.equal(escolherCaminho({ direto: { ...direto, rttMs: 135, banda: { ...direto.banda, piorou: false } }, turn: { rttMs: 40, banda: { tetoKbps: 12000, livre: true, confirma: { ok: true, tremidoMs: 5, perdaPct: 0, buracoMs: 30 } } } }).caminho, 'turn');
+});
+
+test('nota: a queda no meio do teste vira dica própria, e não "a velocidade está baixa"', () => {
+  const n = avaliarConexao({ rttMs: 39, confirma: { ok: false, tremidoMs: 400, jogo: { tremidoMs: 400, travadas: 16, perdidosPct: 70 } }, tetoKbps: 5400, livre: false, piorou: true });
+  assert.match(n.dicas.join(), /falhou por alguns segundos/);
+  assert.doesNotMatch(n.dicas.join(), /velocidade está baixa/);
+});

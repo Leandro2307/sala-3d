@@ -176,6 +176,15 @@ const PARADA_ESPERA_MS = 2 * 60_000; // e o repasse não é tentado de novo (era
 // não passa dele; e o PS5 repassado que passar dele (a banda do PS5 é variável) vira codificado aqui ANTES do corte.
 const CORTE_FRACAO = 0.8;
 const CORTE_MIN_KBPS = 5000;
+// O teto não é para sempre (2026-11-30, ArTucunaré no celular): a rede dele caiu ~20 s no meio do teste, o teto
+// ficou em 1,6 Mbps e a sessão inteira foi nisso (540p/720p, imagem travando), com o caminho a 40 ms e sem
+// perder nada depois. Agora, com a banda encostada no teto e a fila baixa por TETO_SOBE_AVISOS avisos seguidos,
+// o teto sobe TETO_SOBE (decidirTeto); se a fila subir nos TETO_PROVA_MS seguintes, ele volta e a próxima
+// tentativa espera o dobro. A banda continua só subindo até o que a rede mostra levar (FOLGA_SUBIR).
+const TETO_SOBE_AVISOS = 20; // 10 s
+const TETO_SOBE = 1.3;
+const TETO_PROVA_MS = 10_000;
+const TETO_ESPERA_MAX = TETO_SOBE_AVISOS * 16; // 160 s entre uma tentativa e outra, no máximo
 const ACIMA = 1.15; // o PS5 repassado num segundo inteiro acima disto do teto...
 const ACIMA_FORTE = 1.4; // ...ou meio segundo acima disto
 const ACIMA_VOLTA = 0.8; // volta a repassar quando o PS5 passa 10 s sem passar disto do teto
@@ -476,6 +485,29 @@ export function decidirBanda({ atual, min, max, fila, a, rxEscala = 1, entrega =
   nova = Math.min(max, Math.max(min, nova));
   const encosta = nova !== atual && (nova === max || nova === min);
   return encosta || Math.abs(nova - atual) >= atual * 0.03 ? Math.round(nova) : atual;
+}
+
+// O teto do caminho (kbps) pelo que a rede mostrou (ver TETO_SOBE): devolve o teto novo ou o mesmo. banda e max em
+// bps (max: o teto da altura e da fonte, sem o do caminho); tranco: fila alta com a rede levando tudo (Wi-Fi), que
+// não conta contra. a: o estado do ajuste (folgaTeto, tetoAntes, tetoSubiuEm, tetoEspera).
+export function decidirTeto({ teto, banda, max, fila, pulou = false, tranco = false, a, agora }) {
+  if (!(teto > 0)) return teto;
+  const apertou = (fila > FILA_ALTA && !tranco) || pulou;
+  // subiu há pouco e a rede não levou: volta, e a próxima tentativa espera o dobro
+  if (a.tetoSubiuEm != null && agora - a.tetoSubiuEm < TETO_PROVA_MS && (a.altas || 0) >= 2 && !tranco) {
+    const volta = a.tetoAntes;
+    a.tetoEspera = Math.min(TETO_ESPERA_MAX, (a.tetoEspera || TETO_SOBE_AVISOS) * 2);
+    a.tetoSubiuEm = null;
+    a.folgaTeto = 0;
+    return volta;
+  }
+  if (fila < FILA_BAIXA && !pulou && banda >= teto * 1000 * 0.9) a.folgaTeto = (a.folgaTeto || 0) + 1;
+  else if (apertou) a.folgaTeto = 0;
+  if ((a.folgaTeto || 0) < (a.tetoEspera || TETO_SOBE_AVISOS) || teto * 1000 >= max) return teto;
+  a.folgaTeto = 0;
+  a.tetoAntes = teto;
+  a.tetoSubiuEm = agora;
+  return Math.round(Math.min(max / 1000, teto * TETO_SOBE));
 }
 
 // O tamanho da imagem pela rede (só com o codificador daqui): com a banda no piso do tamanho e a rede
@@ -924,7 +956,10 @@ export class TurboEnvio {
 
   // o que o caminho até essa pessoa leva (kbps), ou null: o do teste dela e o que o jogo aprendeu num corte
   tetoDe(id, pedido) {
-    const teste = Number(pedido?.teto) >= 500 ? Math.min(100_000, Number(pedido.teto)) : null;
+    let teste = Number(pedido?.teto) >= 500 ? Math.min(100_000, Number(pedido.teto)) : null;
+    // o teto do teste que já subiu nesta pessoa (decidirTeto) vale ao ligar de novo
+    const sub = this.memoria.get(id)?.tetoSubiu;
+    if (teste && sub && Date.now() - sub.em < MEMORIA_MS) teste = Math.max(teste, sub.kbps);
     const c = this.memoria.get(id)?.corte;
     const corte = c && Date.now() - c.em < MEMORIA_MS ? c.kbps : null;
     return teste && corte ? Math.min(teste, corte) : teste ?? corte;
@@ -1287,7 +1322,7 @@ export class TurboEnvio {
     s.paradaVista = agora;
     const rx = s.ajuste.rxs?.length ? Math.max(...s.ajuste.rxs) : null;
     const aprendido = this.lembrarCorte(s.id, rx);
-    if (aprendido) s.tetoKbps = this.tetoDe(s.id, s.pedido);
+    if (aprendido) s.tetoKbps = s.tetoKbps ? Math.min(s.tetoKbps, aprendido) : this.tetoDe(s.id, s.pedido);
     s.ajuste.arranque = false;
     const nova = Math.round(Math.max(bandaMinDe(s.cfg.h), Math.min(s.banda, (rx ? rx * 1000 : s.banda) * PARADA_BANDA)));
     this.onEvento?.(s.id, 'turbo: o canal parou (codificando aqui) — menos banda', { paradoMs: Math.round(parado), rxKbps: rx, deKbps: Math.round(s.banda / 1000), paraKbps: Math.round(nova / 1000), aprendidoKbps: aprendido, rttMs: s.rede?.rttMs ?? null });
@@ -1524,11 +1559,16 @@ export class TurboEnvio {
     s.chave = true; // a descrição nova sai junto com o próximo quadro-chave (enviarQuadro)
   }
 
-  // a banda máxima desta sessão na altura h: a da altura e, com a imagem do PS5 codificada aqui, perto da dele
-  tetoBanda(s, h) {
+  // a banda máxima da altura h e da fonte, sem o teto do caminho
+  bandaDaFonte(s, h) {
     const max = bandaDe(h);
     // tratada aqui: a máxima qualidade é toda a banda que o caminho leva (até a do 1080p), e não a do PS5
-    const porFonte = s.tratar ? max : s.recodificado && s.kbpsFonte ? Math.min(max, Math.max(TETO_RECOD_MIN, s.kbpsFonte * 1000 * TETO_RECOD)) : max;
+    return s.tratar ? max : s.recodificado && s.kbpsFonte ? Math.min(max, Math.max(TETO_RECOD_MIN, s.kbpsFonte * 1000 * TETO_RECOD)) : max;
+  }
+
+  // a banda máxima desta sessão na altura h: a da altura e, com a imagem do PS5 codificada aqui, perto da dele
+  tetoBanda(s, h) {
+    const porFonte = this.bandaDaFonte(s, h);
     // o que o caminho leva (tetoDe), sem descer do mínimo da altura
     return s.tetoKbps ? Math.max(bandaMinDe(h), Math.min(porFonte, s.tetoKbps * 1000)) : porFonte;
   }
@@ -1609,6 +1649,15 @@ export class TurboEnvio {
     if (!s.enc || s.enc.state !== 'configured' || !s.config) return;
     this.voltarAoRepasse(s, fila, pulou).catch(() => {});
     const cortou = a.altas >= 2 && !tranco; // decidirBanda vai descer a banda (ou queria, no piso)
+    if (s.tetoKbps) {
+      const teto = decidirTeto({ teto: s.tetoKbps, banda: s.banda, max: this.bandaDaFonte(s, s.cfg.h), fila, pulou, tranco, a, agora });
+      if (teto !== s.tetoKbps) {
+        this.onEvento?.(s.id, teto > s.tetoKbps ? 'turbo: a rede tem folga, o teto subiu' : 'turbo: o teto novo não coube, voltou', { deKbps: s.tetoKbps, paraKbps: teto, bandaKbps: Math.round(s.banda / 1000), filaMs: Math.round(fila) });
+        s.tetoKbps = teto;
+        const m = this.memoria.get(s.id) || {};
+        this.memoria.set(s.id, { ...m, tetoSubiu: { kbps: teto, em: Date.now() } });
+      }
+    }
     const nova = decidirBanda({ atual: s.banda, min: bandaMinDe(s.cfg.h), max: this.tetoBanda(s, s.cfg.h), fila, a, rxEscala: 1000, entrega, pulou, agora });
     if (s.altTeto) {
       const alt = decidirAltura({ h: s.cfg.h, teto: s.altTeto, banda: nova, min: bandaMinDe(s.cfg.h), max: this.tetoBanda(s, s.cfg.h), cortou, fila, tranco, a, agora });

@@ -1,7 +1,7 @@
 // Modo turbo: a banda que se ajusta sozinha e o SPS sem espera para reordenar (turbo.js): npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bandaInicial, decidirBanda, descricaoSemReordenar, entregaDe, decidirAltura, TurboEnvio } from '../public/js/turbo.js';
+import { bandaInicial, decidirBanda, descricaoSemReordenar, entregaDe, decidirAltura, decidirTeto, TurboEnvio } from '../public/js/turbo.js';
 
 const deHex = (h) => Uint8Array.from(h.match(/../g).map((x) => parseInt(x, 16)));
 // avcC com um SPS e um PPS
@@ -349,4 +349,52 @@ test('tetoBanda: recodificando o PS5, não passa de perto do que ele manda', () 
   assert.equal(e.tetoBanda({ recodificado: true, kbpsFonte: 3000 }, 1080), 4_000_000);
   assert.equal(e.tetoBanda({ recodificado: false, kbpsFonte: null }, 1080), 20_000_000);
   assert.equal(e.tetoBanda({ recodificado: true, kbpsFonte: 10000 }, 720), 6_000_000);
+});
+
+// ------------------------------------------------------------ o teto do teste que sobe (decidirTeto)
+// 2026-11-30, ArTucunaré: o teste pegou ~20 s de rede ruim e deixou o teto em 1,6 Mbps; o jogo inteiro foi nisso
+// com o caminho a 40 ms e sem perda. Simula a banda e o teto juntos num caminho que leva `leva` kbps.
+function sessao({ teto, leva, avisos, max = 6_000_000 }) {
+  const a = { altas: 0, baixas: 0, mudou: 0 };
+  let banda = teto * 800;
+  let t = teto;
+  const subidas = [];
+  for (let i = 0; i < avisos; i++) {
+    const agora = i * 500;
+    const sai = banda / 1000;
+    const fila = sai > leva ? 80 : 8;
+    a.rxs = [Math.min(sai, leva)];
+    a.altas = fila > 30 ? a.altas + 1 : 0;
+    a.baixas = fila < 24 ? a.baixas + 1 : a.baixas;
+    const novo = decidirTeto({ teto: t, banda, max, fila, a, agora });
+    if (novo !== t) subidas.push([agora, t, novo]);
+    t = novo;
+    banda = decidirBanda({ atual: banda, min: 1_000_000, max: Math.min(max, t * 1000), fila, a, rxEscala: 1000, agora });
+  }
+  return { teto: t, banda, subidas };
+}
+
+test('teto: com a rede folgada, o teto baixo do teste sobe até a banda da altura em uns 2 min', () => {
+  const r = sessao({ teto: 1637, leva: 30_000, avisos: 240 });
+  assert.equal(r.teto, 6000, JSON.stringify(r.subidas));
+  assert.ok(r.banda >= 5_000_000, String(r.banda));
+});
+
+test('teto: numa rede que leva só 2 Mbps, ele tenta, volta e espera mais a cada vez', () => {
+  const r = sessao({ teto: 1637, leva: 2000, avisos: 600 });
+  assert.ok(r.teto <= 2200, String(r.teto));
+  assert.ok(r.banda <= 2_300_000, String(r.banda));
+  const voltas = r.subidas.filter(([, de, para]) => para < de);
+  assert.ok(voltas.length >= 1 && voltas.length <= 5, JSON.stringify(r.subidas));
+});
+
+test('teto: fila alta ou quadro pulado zera a conta; sem teto não faz nada', () => {
+  const a = {};
+  for (let i = 0; i < 19; i++) decidirTeto({ teto: 2000, banda: 2_000_000, max: 6_000_000, fila: 5, a, agora: i * 500 });
+  assert.equal(decidirTeto({ teto: 2000, banda: 2_000_000, max: 6_000_000, fila: 5, pulou: true, a, agora: 10_000 }), 2000);
+  assert.equal(a.folgaTeto, 0);
+  assert.equal(decidirTeto({ teto: null, banda: 2_000_000, max: 6_000_000, fila: 5, a, agora: 0 }), null);
+  // a banda longe do teto: a rede não mostrou que leva mais
+  const b = {};
+  for (let i = 0; i < 40; i++) assert.equal(decidirTeto({ teto: 2000, banda: 1_000_000, max: 6_000_000, fila: 5, a: b, agora: i * 500 }), 2000);
 });
