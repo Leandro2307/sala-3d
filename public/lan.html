@@ -632,10 +632,12 @@
       if (r.ok === false && r.erro !== 'login') aviso(r.erro, 'erro');
       return carregar();
     }
+    // já tinha um Pix gerado para essas horas: o servidor devolve o mesmo checkout (o mesmo QR)
     if (!aba) return void (location.href = r.url);
     aba.location.href = r.url;
     escolhidas.clear();
-    aviso('O pagamento abriu numa aba nova. Depois de pagar, o horário aparece aqui em "Minhas reservas".', 'info');
+    aviso(r.pixAberto ? 'Você já tinha gerado um Pix para esse horário: ele abriu de novo numa aba nova. Pague por ele no app do banco.'
+      : 'O pagamento abriu numa aba nova. Depois de pagar, o horário aparece aqui em "Minhas reservas".', 'info');
     carregar();
   }
 

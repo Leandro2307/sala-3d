@@ -285,6 +285,15 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return lista;
   }
 
+  // o checkout ainda aberto com um Pix gerado e dentro da validade: { url, ate } (null: sem Pix ou já vencido)
+  async function pixAberto(sessao, agora = Date.now()) {
+    const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(sessao)}?expand[]=payment_intent`);
+    const pi = s.payment_intent;
+    if (s.status !== 'open' || !s.url || !pi || typeof pi !== 'object' || pi.status !== 'requires_action') return null;
+    const ate = (pi.next_action?.pix_display_qr_code?.expires_at || 0) * 1000;
+    return ate > agora ? { url: s.url, ate } : null;
+  }
+
   // "Jogar agora" pago: as n horas contam do minuto seguinte ao pagamento, até o fim da última hora segurada
   async function acertarFimAgora(lista, agora) {
     if (!lista.length || lista.some((r) => r.fimAcertado)) return;
@@ -524,6 +533,18 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       // vezes) e solta as horas deles
       const velhas = [...reservas.values()].filter((r) => r.conta === conta && r.sala === sala && maquinaDe(r.maquina) === maquina && r.status === 'pendente' && inicios.includes(r.inicio));
       for (const sessao of new Set(velhas.map((r) => r.sessao).filter(Boolean))) {
+        // Pix já gerado nesse checkout: não fecha (fechar cancela o Pix que a pessoa pode estar pagando no app
+        // do banco). A Stripe deixa o checkout "open" até o Pix cair, então só o pagamento dele diz isso
+        // (2026-11-29: o jp gerou o Pix, voltou à sala, clicou de novo e o servidor matou o Pix dele).
+        // Mesmas horas: volta para o mesmo checkout (o mesmo QR); outras horas: pede para pagar aquele antes.
+        const pix = await pixAberto(sessao).catch(() => null);
+        if (pix) {
+          const daSessao = [...reservas.values()].filter((r) => r.sessao === sessao && r.status === 'pendente');
+          const mesmas = daSessao.length === inicios.length && daSessao.every((r) => inicios.includes(r.inicio) && (r.agoraHoras || 0) === nAgora);
+          if (mesmas) return res.json({ ok: true, url: pix.url, pixAberto: true });
+          const min = Math.max(1, Math.ceil((pix.ate - Date.now()) / 60_000));
+          return res.json({ ok: false, erro: `Você já gerou um Pix para esse horário. Pague por ele no app do banco ou espere ele vencer (uns ${min} min) para escolher outras horas.` });
+        }
         try {
           await stripe('POST', `checkout/sessions/${encodeURIComponent(sessao)}/expire`, {});
         } catch (err) {
