@@ -39,7 +39,7 @@ const TP_CLIQUE = 17;
 
 // inclinação pelo mouse (G): graus por pixel (× a sensibilidade das opções), o máximo para cada lado
 // e a velocidade de volta ao deitado (graus por segundo) quando desliga
-const GIRO_GRAUS_PX = 0.12;
+const GIRO_GRAUS_PX = 0.06; // era 0,12 com a sensibilidade em 3×: a inclinação fica a mesma com 6×
 const GIRO_MAX = 75;
 const GIRO_VOLTA = 300;
 
@@ -49,6 +49,8 @@ const GIRO_VOLTA = 300;
 // um mouse sem fio de 125 Hz, sem a câmera tremer.
 const JANELA_MS = 24;
 const TICK_MS = 8;
+// A sensibilidade das opções vai até 6× e o padrão é 6× (era até 3×, padrão 3×: o rodrigo achou lento,
+// 2026-11-30; quem tinha escolhido outro valor fica nele). O máximo da câmera continua o do analógico no fundo: mais que isso só na sensibilidade do jogo.
 const VEL_CHEIA = 1.6;
 // Toque rápido numa tecla (ou o Esc que solta o ponteiro, que desce e sobe junto): o botão fica
 // apertado pelo menos MIN_MS, senão o emulador podia nem ver.

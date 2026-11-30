@@ -4207,7 +4207,7 @@ async function entrarNoTurbo(deNovo = false) {
     if (entrando === jl) entrando = false;
   }
   if (jogandoLa !== jl || !opcoesJogo.get('turbo')) return;
-  if (r) turboRecebe.teste = { tratar: !!r.tratar, tetoKbps: r.livre && r.rota !== 'turn' ? null : r.tetoKbps, codec: r.codec, turn: r.rota === 'turn', bom: !!r.confirmou };
+  if (r) turboRecebe.teste = { tratar: !!r.tratar, tetoKbps: r.livre && r.rota !== 'turn' ? null : r.tetoKbps, livre: !!r.livre && r.rota !== 'turn', codec: r.codec, turn: r.rota === 'turn', bom: !!r.confirmou };
   else {
     // sem teste (pulado): o que um teste pulado de hoje chegou a medir já diz quanto o caminho leva
     const parcial = memoriaTeste.parcial(acharTela(jl.key)?.user?.name || jl.key.split('~')[0]);
@@ -5321,7 +5321,7 @@ const mostrarMouseSens = () => {
 };
 mostrarMouseSens();
 $('#jogo-mouse-sens').addEventListener('input', (e) => {
-  opcoesJogo.set('mouseSens', Math.min(3, Math.max(0.3, Number(e.target.value) || 1)));
+  opcoesJogo.set('mouseSens', Math.min(6, Math.max(0.3, Number(e.target.value) || 1)));
   mostrarMouseSens();
 });
 $('#focus-engasgo').addEventListener('click', (e) => {

@@ -154,7 +154,9 @@ test('decidirBanda: fila alta com a rede levando tudo é tranco do Wi-Fi e não 
 
 // TurboEnvio.ajustarBanda de ponta a ponta com uma rede de mentira: a cada aviso (500 ms) quem joga
 // manda a fila e o que chegou; o codificador manda a banda que tem
-function simular({ cap, trancoCada = 0, avisos = 120, inicio = 2_500_000, limite = Infinity }) {
+// fracao: o que o codificador entrega do bitrate pedido (a NVIDIA na taxa constante: ~0,65)
+let ultimaSim = null;
+function simular({ cap, trancoCada = 0, avisos = 120, inicio = 2_500_000, limite = Infinity, fracao = 1 }) {
   const real = performance.now;
   let agora = 1000;
   performance.now = () => agora;
@@ -167,7 +169,7 @@ function simular({ cap, trancoCada = 0, avisos = 120, inicio = 2_500_000, limite
       agora += 500;
       // com a fila daqui cheia (limite, kbit) os quadros são pulados: sai só o que o caminho leva
       const cheia = atraso >= limite;
-      const mandou = cheia ? cap : s.banda / 1000; // kbps
+      const mandou = cheia ? cap : (s.config.bitrate / 1000) * fracao; // kbps
       if (cheia) s.ajuste.pulFila += 5;
       s.ajuste.tx += (mandou * 500) / 8; // bytes
       const tranco = trancoCada && i % trancoCada === trancoCada - 1;
@@ -176,6 +178,7 @@ function simular({ cap, trancoCada = 0, avisos = 120, inicio = 2_500_000, limite
       atraso = Math.min(limite, Math.max(0, atraso + (mandou - levou) * 0.5));
       const fila = tranco ? 200 : (atraso / cap) * 1000 + 10;
       envio.ajustarBanda(s, { p90: 20 + fila, base: 20, rx: Math.round(levou) });
+      ultimaSim = { mandou, s };
     }
     return s.banda;
   } finally {
@@ -189,6 +192,23 @@ test('ajustarBanda: Wi-Fi que tranca a cada 2 s mas leva 9,6 Mbps — a banda so
   assert.ok(b >= 8_000_000 && b <= 12_000_000, `banda ${b}`);
   // com folga no caminho, chega na máxima
   assert.equal(simular({ cap: 30000, trancoCada: 4, avisos: 200 }), 20_000_000);
+});
+
+test('ajustarBanda: o codificador entrega só 65% do pedido — o pedido sobe e o que sai chega na banda (rodrigo, 2026-11-30)', () => {
+  // antes: banda em 20 Mbps e a rede recebendo 13
+  const b = simular({ cap: 30000, avisos: 200, inicio: 15_500_000, fracao: 0.65 });
+  assert.equal(b, 20_000_000);
+  const { mandou, s } = ultimaSim;
+  assert.ok(mandou >= 17_500 && mandou <= 20_500, `saiu ${mandou} kbps`);
+  assert.ok(s.saida >= 0.7 && s.saida <= 0.8, `saida ${s.saida}`);
+  assert.ok(s.config.bitrate <= Math.round(20_000_000 / 0.7), `pedido ${s.config.bitrate}`);
+  // caminho de 8 Mbps com o codificador entregando 65%: o que sai fica perto do caminho, não acima
+  simular({ cap: 8000, avisos: 120, inicio: 6_000_000, fracao: 0.65 });
+  assert.ok(ultimaSim.mandou <= 9_600, `saiu ${ultimaSim.mandou} kbps num caminho de 8 Mbps`);
+  // codificador que entrega o pedido: nada muda
+  simular({ cap: 30000, avisos: 200, inicio: 15_500_000 });
+  assert.equal(ultimaSim.s.saida, 1);
+  assert.equal(ultimaSim.s.config.bitrate, 20_000_000);
 });
 
 test('ajustarBanda: o caminho leva só 4 Mbps — a banda desce para perto dele', () => {
@@ -436,4 +456,13 @@ test('vigiarRepasse: chegando bem menos do que o PS5 manda, troca em ~1 s mesmo 
   } finally {
     performance.now = real;
   }
+});
+
+test('bandaDaFonte: PS5 em H.265 codificado aqui em H.264 vai até a banda da altura só com o teste dizendo o caminho', () => {
+  const envio = new TurboEnvio({ tela: null, onMudou: null });
+  const base = { recodificado: true, kbpsFonte: 20000, fonteHevc: true, cfg: { codec: 'avc1.640033', h: 1080 } };
+  assert.equal(envio.tetoBanda({ ...base, pedido: { livre: true } }, 1080), 20_000_000); // teste sem limite (rodrigo)
+  assert.equal(envio.tetoBanda({ ...base, tetoKbps: 18000, pedido: {} }, 1080), 18_000_000); // o teto do teste ainda manda
+  assert.equal(envio.tetoBanda({ ...base, pedido: {} }, 1080), 16_000_000); // sem teste: 80% do PS5, como antes
+  assert.equal(envio.tetoBanda({ ...base, cfg: { codec: 'hvc1.1.6.L123.B0', h: 1080 }, pedido: { livre: true } }, 1080), 16_000_000); // H.265 aqui: como antes
 });

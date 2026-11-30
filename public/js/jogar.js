@@ -1850,7 +1850,7 @@ async function entrarNoTurbo(deNovo = false) {
     if (entrando === jl) entrando = false;
   }
   if (jogandoLa !== jl || !opcoesJogo.get('turbo')) return;
-  if (r) turboRecebe.teste = { tratar: !!r.tratar, tetoKbps: r.livre && r.rota !== 'turn' ? null : r.tetoKbps, codec: r.codec, turn: r.rota === 'turn', bom: !!r.confirmou };
+  if (r) turboRecebe.teste = { tratar: !!r.tratar, tetoKbps: r.livre && r.rota !== 'turn' ? null : r.tetoKbps, livre: !!r.livre && r.rota !== 'turn', codec: r.codec, turn: r.rota === 'turn', bom: !!r.confirmou };
   else {
     // sem teste (pulado): o que um teste pulado de hoje chegou a medir já diz quanto o caminho leva
     const parcial = memoriaTeste.parcial(jl.dono || jl.key.split('~')[0]);
@@ -1870,9 +1870,18 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-testar]');
   if (!el) return;
   el.blur();
-  if (jogandoLa && opcoesJogo.get('turbo')) entrarNoTurbo(true);
-  else toast('O teste roda com o Modo jogo ligado (e o modo turbo).', 'info', 4000);
+  if (!opcoesJogo.get('turbo')) return void toast('O teste roda com o modo turbo: ligue o Automático ou o Modo turbo.', 'info', 5000);
+  if (jogandoLa) return void entrarNoTurbo(true);
+  // Fora do modo jogo (as Opções só abrem com o mouse solto): este clique liga o modo jogo e o teste roda na
+  // entrada, mesmo pulado hoje. Antes o botão só dizia para ligar o modo jogo, e dentro dele não dava para
+  // clicar no botão (pedido do usuário, 2026-11-30: quem pulou o teste queria fazer de novo)
+  testarNaEntrada = performance.now();
+  $('#jogo-op-pop').hidden = true;
+  alternarJogo();
 });
+// o "Testar a conexão" clicado fora do modo jogo: vale para a entrada que ele mesmo pediu (alguns segundos)
+let testarNaEntrada = 0;
+const TESTAR_NA_ENTRADA_MS = 15_000;
 
 let vidaPedida = TTL_MS;
 let vidaAjustada = false;
@@ -1997,7 +2006,9 @@ function jogoLa(v, key) {
   aplicarBuffer();
   mostrarSelo();
   avisarModo();
-  if (op('turbo')) entrarNoTurbo();
+  const testar = testarNaEntrada && performance.now() - testarNaEntrada < TESTAR_NA_ENTRADA_MS;
+  testarNaEntrada = 0;
+  if (op('turbo')) entrarNoTurbo(testar);
 }
 
 function mostrarSelo(r = null) {
@@ -2428,7 +2439,7 @@ $('#jg-tratamento').addEventListener('change', (e) => {
 });
 mostrarSens();
 $('#jogo-mouse-sens').addEventListener('input', (e) => {
-  opcoesJogo.set('mouseSens', limitar(Number(e.target.value) || 1, 0.3, 3));
+  opcoesJogo.set('mouseSens', limitar(Number(e.target.value) || 1, 0.3, 6));
   mostrarSens();
 });
 $('#jogo-lossless').value = String(Number(opcoesJogo.get('lossless')) || 0);

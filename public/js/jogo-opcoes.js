@@ -32,11 +32,11 @@ const TOQUE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)'
 // de fábrica a imagem ocupa o celular todo; num aparelho mais quadrado (iPad) ela esticaria demais
 const TELA_PADRAO = typeof screen !== 'undefined' && Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) >= 1.7 ? 'cheia' : 'inteira';
 export const TELAS = { cheia: 'Tela toda', inteira: 'Com faixas', cortar: 'Sem bordas' };
-const PADRAO = { liso: true, menuAuto: true, selo: false, avisos: true, giro: false, rapido: false, turbo: true, turboLiso: true, vibrar: true, preencher: false, tela: TELA_PADRAO, lossless: 0, mouseSens: 3, nitidez: !APPLE, tratamento: !APPLE && !TOQUE };
+const PADRAO = { liso: true, menuAuto: true, selo: false, avisos: true, giro: false, rapido: false, turbo: true, turboLiso: true, vibrar: true, preencher: false, tela: TELA_PADRAO, lossless: 0, mouseSens: 6, nitidez: !APPLE, tratamento: !APPLE && !TOQUE };
 // mouseSens: no PC, num jogo de controle (PS5, Switch), quanto o mouse empurra o analógico direito
 // (teclado-pad.js): 2× chega ao fim do analógico com metade do movimento// Versão das opções (v2: turbo e 720p; v3: liso; v4: os modos de imagem de 2026-11-05; v5: os 4 modos
 // de 2026-11-16). O modo de imagem não fica guardado: toda vez que a página abre entra o PRESET_INICIAL.
-const VERSAO = 7; // v6: a sensibilidade do mouse começa no máximo (3×); v7: o tamanho da imagem no celular
+const VERSAO = 8; // v6: a sensibilidade do mouse começa no máximo (3×); v7: o tamanho da imagem no celular; v8: o mouse em 6× para quem não mexeu (a escala vai até 6)
 export const LISO_MS = 40;
 
 // Modos de imagem (desde 2026-11-16 só estes 4 e o Manual): a resolução (720p é o "rapido": quem
@@ -114,7 +114,8 @@ function ler() {
     const v0 = Number(o.v) || 0;
     if (v0 < 2) Object.assign(o, { turbo: PADRAO.turbo, rapido: PADRAO.rapido });
     if (v0 < 3) o.liso = true;
-    if (v0 < 6) o.mouseSens = PADRAO.mouseSens;
+    // v8: o padrão novo (6×) só para quem estava no padrão antigo (3×); quem escolheu outro valor fica nele
+    if (v0 < 8 && Number(o.mouseSens) === 3) o.mouseSens = PADRAO.mouseSens;
     if (v0 < 7 && o.preencher) o.tela = 'cortar'; // já tinha escolhido "Preencher a tela"
     if (!Object.hasOwn(TELAS, o.tela)) o.tela = TELA_PADRAO;
     o.v = VERSAO;

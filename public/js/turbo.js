@@ -169,6 +169,23 @@ const REPASSE_BOM_MS = 60_000; // um repasse que durou isto zera as quedas
 // parou por segundos (11:03 e 11:38) a banda tinha acabado de passar de ~10 Mbps
 const TETO_RECOD = 0.8;
 const TETO_RECOD_MIN = 4_000_000;
+// O PS5 em H.265 codificado aqui em H.264 (quem joga não decodifica H.265): o H.264 precisa de uns 1,5–2× a banda
+// do H.265 para a mesma nitidez, e 80% do PS5 (16 Mbps) ficava pouco. Relato do rodrigo (2026-11-30, GTX 650 Ti):
+// rede direta a 24 ms sem perda nenhuma, teste da conexão sem limite até 20 Mbps, e a imagem chegava a ~10 Mbps
+// comprimida duas vezes. Com o teste dizendo quanto o caminho leva (teto, ou livre), vai até a banda da altura.
+const TETO_RECOD_H264 = 1;
+// O codificador da NVIDIA na taxa constante entrega bem menos que o pedido: nas 57 sessões codificando aqui em
+// 1080p de 25 a 30/11, o que saiu ficou em 0,6–0,8 do bitrate (mediana ~0,65, em H.264 e H.265). A banda que
+// ajustarBanda decide virava ~2/3 dela na rede, e a nitidez ficava abaixo do que o caminho levava. Agora a banda
+// (s.banda) é o que deve sair, e o codificador recebe banda ÷ s.saida, a fração medida da saída: a cada aviso,
+// o que saiu nos últimos ~2 s ÷ o pedido, só com a cena mexendo (acima de SAIDA_CENA: menu parado sai bem menos
+// sem ser a taxa) e sem quadros pulados nem fila alta. Nunca abaixo de SAIDA_MIN (o pedido vai no máximo a ~1,4×
+// a banda: num pico de movimento o codificador chega ao pedido, p99 0,98, e a fila corta a banda como sempre).
+const SAIDA_MIN = 0.7;
+const SAIDA_CENA = 0.45;
+const SAIDA_PESO = 0.25; // média móvel por aviso (~0,5 s)
+const SAIDA_TROCA = 0.05; // só reconfigura o codificador com o pedido mudando mais que isto
+const alvoCodificador = (s, banda) => Math.round(banda / Math.min(1, Math.max(SAIDA_MIN, s.saida || 1)));
 // O canal parado (2026-11-25): no PS5 repassado para o notebook (ida e volta ~55 ms) o canal ficava ~1,5 s sem
 // andar, o PC pulava ~100 quadros e quem joga desistia do turbo. vigiarRepasse não via: ele roda nos avisos
 // de fila de quem joga, e com o canal parado não chega quadro lá nem aviso aqui. Agora quem manda mede sozinho
@@ -1151,6 +1168,8 @@ export class TurboEnvio {
       s.ajuste.teto = { v: s.freio.tetoKbps * 1000, ate: performance.now() + (s.freio.ate - Date.now()) };
     }
     s.kbpsFonte = Number(fonte?.kbps) || null; // a banda da sessão do PS5 (para o relatório)
+    s.fonteHevc = !!fonte?.hevc; // o PS5 em H.265 (bandaDaFonte: codificado aqui em H.264 precisa de mais banda)
+    s.saida = 1; // a fração do pedido que o codificador entrega (alvoCodificador)
     // o teste da conexão já disse o que o caminho leva: começa perto dele (e não na estimativa baixa do WebRTC)
     const teto = s.tetoKbps = this.tetoDe(id, pedido);
     s.bandaInicialKbps = Number(bandaInicialKbps) > 0 ? Number(bandaInicialKbps) : s.freio ? s.freio.kbps : Number(pedido.teto) > 0 && teto ? Math.round(teto * 0.8) : null;
@@ -1343,7 +1362,7 @@ export class TurboEnvio {
     this.onEvento?.(s.id, 'turbo: o canal parou (codificando aqui) — menos banda', { paradoMs: Math.round(parado), rxKbps: rx, deKbps: Math.round(s.banda / 1000), paraKbps: Math.round(nova / 1000), aprendidoKbps: aprendido, rttMs: s.rede?.rttMs ?? null });
     if (nova >= s.banda) return;
     try {
-      s.config = { ...s.config, bitrate: nova };
+      s.config = { ...s.config, bitrate: alvoCodificador(s, nova) };
       s.enc.configure(s.config);
       s.banda = nova;
     } catch (err) {
@@ -1561,14 +1580,17 @@ export class TurboEnvio {
     const lem = primeira ? this.lembrado(s.id) : null;
     // depois de uma parada (freio) a lembrada também não vale: é a que parou
     const lembrada = lem?.bps && lem.caminho === caminhoDe(s.rede) && !s.freio ? lem.bps : null;
-    escolhido.bitrate = primeira
+    const banda = primeira
       ? Math.max(
         bandaInicial({ max, min, rede: s.bandaInicialKbps ? { saidaKbps: s.bandaInicialKbps / 0.8 } : s.rede, kbps: false }),
         lembrada ? Math.round(Math.min(max, lembrada * MEMORIA_FRACAO)) : 0)
       : Math.round(Math.min(max, Math.max(min, s.banda)));
+    // tamanho novo: a fração da saída é medida de novo (em 720p a NVIDIA entrega ~0,95 do pedido)
+    if (s.cfg && s.cfg.h !== ch) s.saida = 1;
+    escolhido.bitrate = alvoCodificador(s, banda);
     s.enc.configure(escolhido);
     s.config = escolhido;
-    s.banda = escolhido.bitrate;
+    s.banda = banda;
     if (primeira) this.onEvento?.(s.id, 'turbo: banda inicial', { kbps: Math.round(s.banda / 1000), maxKbps: max / 1000, altura: ch, estimativaKbps: s.rede?.saidaKbps ?? null, doRepasseKbps: s.bandaInicialKbps, lembradaKbps: lembrada ? Math.round(lembrada / 1000) : null, caminho: s.rede?.local ?? null, lan: !!s.rede?.lan });
     s.cfg = { codec: escolhido.codec, w: cw, h: ch, modo: escolhido.bitrateMode || 'variable' };
     s.chave = true; // a descrição nova sai junto com o próximo quadro-chave (enviarQuadro)
@@ -1578,7 +1600,10 @@ export class TurboEnvio {
   bandaDaFonte(s, h) {
     const max = bandaDe(h);
     // tratada aqui: a máxima qualidade é toda a banda que o caminho leva (até a do 1080p), e não a do PS5
-    return s.tratar ? max : s.recodificado && s.kbpsFonte ? Math.min(max, Math.max(TETO_RECOD_MIN, s.kbpsFonte * 1000 * TETO_RECOD)) : max;
+    if (s.tratar || !s.recodificado || !s.kbpsFonte) return max;
+    // H.265 do PS5 em H.264 aqui, com o teste da conexão dizendo o que o caminho leva: tetoBanda ainda limita no teto
+    const h264 = s.fonteHevc && /^avc/.test(s.cfg?.codec || s.config?.codec || '') && (!!s.tetoKbps || s.pedido?.livre === true);
+    return Math.min(max, Math.max(TETO_RECOD_MIN, s.kbpsFonte * 1000 * (h264 ? TETO_RECOD_H264 : TETO_RECOD)));
   }
 
   // a banda máxima desta sessão na altura h: a da altura e, com a imagem do PS5 codificada aqui, perto da dele
@@ -1663,6 +1688,12 @@ export class TurboEnvio {
     }
     if (!s.enc || s.enc.state !== 'configured' || !s.config) return;
     this.voltarAoRepasse(s, fila, pulou).catch(() => {});
+    // a fração do pedido que o codificador entregou nos últimos ~2 s (alvoCodificador)
+    if (tx != null) guardar((a.saidas ??= []), { tx, alvo: s.config.bitrate / 1000, limpo: !pulou && fila <= FILA_ALTA }, 4);
+    if (a.saidas?.length >= 4 && a.saidas.every((x) => x.limpo)) {
+      const fracao = a.saidas.reduce((n, x) => n + x.tx, 0) / Math.max(1, a.saidas.reduce((n, x) => n + x.alvo, 0));
+      if (fracao >= SAIDA_CENA) s.saida = Math.min(1, Math.max(SAIDA_MIN, (s.saida || 1) * (1 - SAIDA_PESO) + fracao * SAIDA_PESO));
+    }
     const cortou = a.altas >= 2 && !tranco; // decidirBanda vai descer a banda (ou queria, no piso)
     if (s.tetoKbps) {
       const teto = decidirTeto({ teto: s.tetoKbps, banda: s.banda, max: this.bandaDaFonte(s, s.cfg.h), fila, pulou, tranco, a, agora });
@@ -1683,12 +1714,13 @@ export class TurboEnvio {
         a.trocasDeTamanho = (a.trocasDeTamanho || 0) + 1;
       }
     }
-    if (nova === s.banda) return;
+    const alvo = alvoCodificador(s, Math.round(nova));
+    if (nova === s.banda && Math.abs(alvo - s.config.bitrate) <= s.config.bitrate * SAIDA_TROCA) return;
     try {
-      s.config = { ...s.config, bitrate: Math.round(nova) };
+      s.config = { ...s.config, bitrate: alvo };
       s.enc.configure(s.config);
-      s.banda = s.config.bitrate;
-      a.mudou++;
+      if (nova !== s.banda) a.mudou++;
+      s.banda = Math.round(nova);
     } catch (err) {
       console.warn('[turbo] banda', err);
     }
@@ -1892,6 +1924,9 @@ export class TurboEnvio {
       taxa: s.cfg?.modo ?? null, // 'constant' ou 'variable' (codificado aqui) ou 'ps5' (repassado)
       // a do codificador agora (ajustarBanda) ou, no PC direto, a da ponte (a placa daqui)
       bandaKbps: s.banda ? Math.round(s.banda / 1000) : s.ps5?.banda ? Math.round(s.ps5.banda.atual) : null,
+      // o pedido ao codificador (a banda ÷ a fração que ele entrega, alvoCodificador) e essa fração
+      alvoCodKbps: s.enc && s.config ? Math.round(s.config.bitrate / 1000) : null,
+      saida: s.enc ? Math.round((s.saida || 1) * 100) / 100 : null,
       tetoKbps: this.tetoDe(id, s.pedido) ?? null, // o que o caminho leva (teste da conexão, cortes)
       tratada: s.tratar ? { gpuMs: s.filtro?.realce?.custoMs != null ? Math.round(s.filtro.realce.custoMs * 10) / 10 : null } : null, // a imagem passou pela placa daqui
       bandaMinKbps: s.enc && s.cfg ? bandaMinDe(s.cfg.h) / 1000 : s.ps5?.banda ? (s.ps5.banda.min ?? PONTE_MIN_KBPS) : null,
@@ -2188,7 +2223,7 @@ export class TurboRecebe {
     if (this.s !== s) return;
     if (!codecs.length) return this.falhou('navegador');
     const falha = this.depoisDaFalha;
-    s.pedido = { ligar: key, codecs, altura, versao: VERSAO, som: !!s.som, hevc: s.hevcAqui, ...(this.teste?.tetoKbps ? { teto: this.teste.tetoKbps } : {}), ...(tratarLa ? { tratar: true } : {}), ...(s.recodificar ? { recodificar: true } : {}),
+    s.pedido = { ligar: key, codecs, altura, versao: VERSAO, som: !!s.som, hevc: s.hevcAqui, ...(this.teste?.tetoKbps ? { teto: this.teste.tetoKbps } : {}), ...(this.teste?.livre ? { livre: true } : {}), ...(tratarLa ? { tratar: true } : {}), ...(s.recodificar ? { recodificar: true } : {}),
       ...(falha ? { recodificar: true, porFalha: true, socorro: true, bandaInicialKbps: falha.kbps, tetoKbps: Math.round(falha.kbps * 1.4) } : {}) };
     const ligar = () => canal.send(JSON.stringify(s.pedido));
     if (canal.readyState === 'open') ligar();
