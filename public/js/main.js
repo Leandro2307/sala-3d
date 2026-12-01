@@ -1234,6 +1234,7 @@ async function join() {
   }
 
   state.joined = true;
+  mandarAparelho(true);
   document.body.classList.add('na-sala'); // celular em pé: o aviso de girar (style.css)
   $('#lobby').hidden = true;
   // primeira visita: o tutorial da interface vem antes do aviso de boas-vindas
@@ -1517,6 +1518,7 @@ function bindSocket() {
       return recarregarNaSala();
     }
     applyJoined(data);
+    mandarAparelho(true);
     toast('Reconectado!');
     quedaEm = null;
     reconectouEm = Date.now();
@@ -1572,9 +1574,14 @@ function bindSocket() {
     }
   });
 
-  socket.on('user-update', ({ id, name, mic, cam, photo, shirt, char, color, arma, health, ko, status, inativo, gestor, desde, oculto }) => {
+  socket.on('user-update', ({ id, name, mic, cam, photo, shirt, char, color, arma, health, ko, status, inativo, gestor, desde, oculto, aparelho }) => {
     const u = state.users.get(id);
     if (!u) return;
+    // como a pessoa joga (server.js 'aparelho'): vai na faixa "Vez de…"
+    if (aparelho !== undefined) {
+      u.aparelho = aparelho;
+      mostrarVezLan();
+    }
     // o "Visitante" fez o login: agora aparece, com o nome da conta
     if (oculto === false && u.oculto) {
       u.oculto = false;
@@ -6394,6 +6401,28 @@ function faltaLan(fim) {
   const ss = String(s % 60).padStart(2, '0');
   return { s, texto: h ? `${h}h${String(m).padStart(2, '0')}min` : `${m}:${ss}` };
 }
+// Como quem está na vez joga (pedido de 2026-12-01): "PC", "PC com controle", "celular bom/fraco, com
+// controle/no toque". De quem tem a conta da vez, preferindo quem está no /jogar (a mesma conta pode estar na
+// sala também). Sem nada (versão antiga, ninguém da vez conectado): vazio.
+function comoJogaLan(ids) {
+  const aps = (ids || []).map((id) => state.users.get(id)?.aparelho).filter(Boolean);
+  const ap = aps.find((a) => a.pagina === 'jogar') || aps[0];
+  if (!ap) return '';
+  if (ap.tipo === 'pc') return ap.controle ? ' · PC com controle' : ' · PC no teclado';
+  const qual = ap.fraco === true ? 'celular fraco' : ap.fraco === false ? 'celular bom' : 'celular';
+  return ` · ${qual} ${ap.controle ? 'com controle' : 'no toque'}`;
+}
+// o meu, quando jogo pela sala (o /jogar manda o dele): PC ou celular, com ou sem controle
+let aparelhoMandado = '';
+function mandarAparelho(deNovo = false) {
+  if (!socket?.connected || !state.joined) return;
+  const ap = { tipo: isTouch ? 'celular' : 'pc', controle: [...(navigator.getGamepads?.() || [])].some(Boolean), fraco: null, pagina: 'sala' };
+  const k = JSON.stringify(ap);
+  if (k === aparelhoMandado && !deNovo) return;
+  aparelhoMandado = k;
+  socket.emit('aparelho', ap);
+}
+for (const ev of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(ev, () => mandarAparelho());
 function textoVezLan(m) {
   const v = state.lan?.[m];
   if (!v?.conta) {
@@ -6401,7 +6430,7 @@ function textoVezLan(m) {
     if (v?.teste) {
       const t = faltaLan(v.teste.fim);
       if (v.teste.ids?.includes(state.selfId)) return { texto: `Teste grátis no ${MAQUINAS_LAN[m]} · faltam ${t.texto}`, minha: true, acabando: t.s <= 30, s: t.s, teste: true };
-      return { texto: `Teste - ${v.teste.conta} jogando no ${MAQUINAS_LAN[m]} · faltam ${t.texto}` };
+      return { texto: `Teste - ${v.teste.conta} jogando no ${MAQUINAS_LAN[m]} · faltam ${t.texto}${comoJogaLan(v.teste.ids)}` };
     }
     const fimTeste = !Object.keys(MAQUINAS_LAN).some((k) => state.lan?.[k]?.teste) && state.lan?.teste?.[state.selfId];
     if (fimTeste) {
@@ -6413,14 +6442,15 @@ function textoVezLan(m) {
   }
   const minha = idsDaVez(m).includes(state.selfId);
   // liberado até alguém novo entrar: sem fim
-  if (v.aberta) return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} · até alguém novo chegar`, minha };
+  const como = minha ? '' : comoJogaLan(idsDaVez(m));
+  if (v.aberta) return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} · até alguém novo chegar${como}`, minha };
   const f = faltaLan(v.fim);
   // o PC sendo preparado (o jogo abrindo) no minuto antes da vez: conta até a vez começar
   if (v.preparando && v.inicio) {
     const c = faltaLan(v.inicio);
-    if (c.s > 0) return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} começa em ${c.texto} · preparando o PC`, minha, s: f.s };
+    if (c.s > 0) return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} começa em ${c.texto} · preparando o PC${como}`, minha, s: f.s };
   }
-  return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} · faltam ${f.texto}`, minha, acabando: f.s <= 300, s: f.s };
+  return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${MAQUINAS_LAN[m]} · faltam ${f.texto}${como}`, minha, acabando: f.s <= 300, s: f.s };
 }
 // De quem é a vez e quanto falta: no topo da sala (as duas máquinas) e por cima da tela aberta do PC
 // ou do PS5. Quem está jogando recebe aviso a 5 min e a 1 min do fim.

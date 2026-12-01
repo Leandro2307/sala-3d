@@ -1380,6 +1380,7 @@ function publicUser(u) {
     p: u.p, r: u.r, a: u.a, photo: u.photo, shirt: u.shirt, char: u.char, arma: u.arma, health: u.health, ko: u.ko, moedas: u.moedas,
     criador: u.criador || null,
     oculto: !!u.oculto,
+    aparelho: u.aparelho || null,
   };
 }
 
@@ -2016,6 +2017,22 @@ function attachSockets(io) {
     });
 
     // presença: status escolhido (disponível, ocupado...) e se está inativo (sem mexer em nada)
+    // como a pessoa joga (pedido de 2026-12-01: a faixa "Vez de…" da sala mostra PC / celular bom ou fraco, com
+    // ou sem controle). Quem manda: o /jogar (jogar.js mandarAparelho) e a sala (main.js mandarAparelho)
+    socket.on('aparelho', (msg) => {
+      if (!user) return;
+      const m = obj(msg);
+      const ap = {
+        tipo: m.tipo === 'celular' ? 'celular' : 'pc',
+        controle: m.controle === true,
+        fraco: typeof m.fraco === 'boolean' ? m.fraco : null,
+        pagina: m.pagina === 'jogar' ? 'jogar' : 'sala',
+      };
+      if (JSON.stringify(ap) === JSON.stringify(user.aparelho || null)) return;
+      user.aparelho = ap;
+      io.to(room.id).emit('user-update', { id: user.id, aparelho: ap });
+    });
+
     socket.on('status', (msg) => {
       if (!user) return;
       const m = obj(msg);

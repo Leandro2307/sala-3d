@@ -339,6 +339,7 @@ function entrar() {
     // as conexões antes do primeiro pedido de imagem (aplicarLan → atualizar): sem elas o pedido não sai
     for (const u of data.users) rtc.getPeer(u.id);
     aplicarLan(data.lan);
+    mandarAparelho(true);
     if (mic.ligado) socket.emit('mic', true); // reconexão com o microfone aberto
     atualizar();
     if (visita) diagJogo.marcar('entrou como visitante (o login ainda na tela)');
@@ -1558,6 +1559,23 @@ const so720 = () => !!deCara || so540() || aparelho.ate > Date.now();
 const alturaDoAparelho = () => (so540() ? 540 : 1080);
 const modoDoAparelho = (m) => (so720() ? MODO_720 : m);
 if (so720()) turboAuto.modos = [MODO_720];
+// Como a pessoa joga, para a faixa "Vez de…" da sala (server.js 'aparelho'): PC ou celular, o celular bom ou
+// fraco (o decodificador: de cara, ou rebaixado a 720p/540p) e com ou sem controle
+let aparelhoMandado = '';
+function mandarAparelho(deNovo = false) {
+  if (!socket?.connected || !st.entrou) return;
+  const ap = {
+    tipo: isTouch ? 'celular' : 'pc',
+    controle: [...(navigator.getGamepads?.() || [])].some(Boolean),
+    fraco: isTouch ? so720() : null,
+    pagina: 'jogar',
+  };
+  const k = JSON.stringify(ap);
+  if (k === aparelhoMandado && !deNovo) return;
+  aparelhoMandado = k;
+  socket.emit('aparelho', ap);
+}
+for (const ev of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(ev, () => mandarAparelho());
 let deCaraAvisado = false;
 function avisarDeCara() {
   if (deCaraAvisado || !deCara || so540()) return;
@@ -1569,6 +1587,7 @@ function passarPara540(porque, dados = {}) {
   try { localStorage.setItem(FRACO_540_CHAVE, String(aparelho.ate540)); } catch { /* sem armazenamento */ }
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 720p ainda pesa aqui — 540p', { porque, ...dados });
+  mandarAparelho();
   if (!jogandoLa) return;
   if (opcoesJogo.get('preset') === MODO_720 || !turboAuto.ligado) {
     if (turboRecebe.ligado) ligarTurbo(); // o mesmo modo, só o tamanho pedido menor
@@ -1587,6 +1606,7 @@ function passarPara720(porque, dados = {}) {
   }
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 1080p pesa demais aqui — 720p Turbo rápido', { porque, ...dados });
+  mandarAparelho();
   if (!jogandoLa || !turboAuto.ligado) return;
   if (opcoesJogo.get('preset') !== MODO_720) aplicarPreset(MODO_720, `aparelho: ${porque}`);
   turboAuto.comecarCom(MODO_720);
