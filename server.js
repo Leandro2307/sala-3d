@@ -2075,6 +2075,38 @@ function attachSockets(io) {
         r({ ok: false, erro: 'Não deu para marcar agora. Tente de novo.' });
       }
     });
+    // lan house: o dono monta um pacote com desconto (o mesmo horário vários dias) e recebe o link do pagamento
+    // para mandar à pessoa (lanhouse.js pacote); e cancela o que ainda não foi pago
+    socket.on('lan-pacote', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala monta pacote.' });
+      if (!room.config?.lanhouse?.ligada) return r({ ok: false, erro: 'Ligue a lan house primeiro.' });
+      const { conta, maquina, dia, hora, horasDia, dias, jogo } = obj(msg);
+      const h = socket.handshake.headers;
+      const host = String(h['x-forwarded-host'] || h.host || '').split(',')[0].trim();
+      const proto = String(h['x-forwarded-proto'] || (socket.handshake.secure ? 'https' : 'http')).split(',')[0].trim();
+      const origem = /^https?:\/\/[^/\s]+$/.test(String(h.origin || '')) ? String(h.origin) : `${proto}://${host}`;
+      try {
+        const res = await lan.pacote({ sala: room.id, conta, maquina, dia, hora, horasDia, dias, jogo, origem });
+        if (res.ok) avisarLan(room, true);
+        r(res);
+      } catch (err) {
+        console.warn('[lan] pacote', err.message);
+        r({ ok: false, erro: 'Não deu para montar o pacote agora. Tente de novo.' });
+      }
+    });
+    socket.on('lan-pacote-cancelar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala cancela pacote.' });
+      try {
+        const res = await lan.cancelarPacote(room.id, obj(msg).id);
+        if (res.ok) avisarLan(room, true);
+        r(res);
+      } catch (err) {
+        console.warn('[lan] cancelar pacote', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
+      }
+    });
     socket.on('lan-desmarcar', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala desmarca horário.' });

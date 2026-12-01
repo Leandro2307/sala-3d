@@ -5188,6 +5188,17 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .lanadm-precos > div { display: grid; gap: 2px; padding: 12px; border-radius: 12px; background: rgba(110, 231, 200, 0.06); }
 .lanadm-precos span { font-size: 12px; color: var(--muted); }
 .lanadm-precos b { font-size: 20px; }
+/* Pacote: o resumo com o preço cheio riscado, o com desconto em destaque, e o link gerado */
+p.lanadm-dica { margin: 0; }
+.lanadm-pac-resumo { display: grid; gap: 10px; }
+.lanadm-pac-resumo .lanadm-precos { grid-template-columns: repeat(3, 1fr); }
+.lanadm-precos b.riscado { color: var(--muted); text-decoration: line-through; font-weight: 600; }
+.lanadm-precos b.destaque { color: var(--accent); }
+.lanadm-pac-feito { display: grid; gap: 8px; padding: 12px; border: 1px solid rgba(110, 231, 200, 0.35); border-radius: 12px; background: rgba(110, 231, 200, 0.06); }
+.lanadm-pac-feito > b { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.lanadm-pac-feito > small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+#lanadm-pacotes .lanadm-nome small { display: block; font-size: 12px; }
+#lanadm-pacotes .ghost-btn.perigo { color: var(--danger, #f87171); }
 .lanadm-linha { display: flex; gap: 8px; }
 .lanadm-linha input { flex: 1; min-width: 0; height: 36px; font-size: 14px; }
 
@@ -5197,6 +5208,6 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
   .lanadm-logo { width: 38px; height: 38px; }
   .lanadm-liga > span { display: none; }
   .lanadm-corpo { padding: 14px; }
-  .lanadm-maqs, .lanadm-precos { grid-template-columns: 1fr; }
+  .lanadm-maqs, .lanadm-precos, .lanadm-pac-resumo .lanadm-precos { grid-template-columns: 1fr; }
   .lanadm-stats b { font-size: 20px; }
 }

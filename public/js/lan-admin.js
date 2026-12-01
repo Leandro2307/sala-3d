@@ -1,9 +1,11 @@
 // Lan house do dono (pedido de 2026-11-29): um botão próprio na barra de baixo, ao lado do Menu, só para o dono
-// da sala, abre este modal (antes era uma seção dentro da "Empresa"). Quatro abas:
+// da sala, abre este modal (antes era uma seção dentro da "Empresa"). Cinco abas:
 //   Agora   — PS5 e PC: de quem é a vez, quanto falta, +15 min / +1 h e encerrar; a fila (tirar alguém) e quem
 //             está pagando agora
 //   Liberar — tempo sem pagar para uma conta (as que estão na sala num clique), máquina, jogo do PC e tempo;
 //             o liberado que ainda espera a pessoa entrar (desfazer)
+//   Pacote  — o mesmo horário vários dias seguidos para uma conta, com desconto: gera o link do pagamento (cartão
+//             parcelado ou Pix) para mandar à pessoa; os pacotes esperando o pagamento (cancelar) e os pagos
 //   Agenda  — as próximas 48 h e o link da página de aluguel (copiar, WhatsApp)
 //   Ajustes — horário, minutos do teste grátis (− e +; 0 desliga), preços da Stripe e dar outro teste a alguém
 // O estado ao vivo vem do 'lan' (o mesmo que todo mundo recebe); o resto, do 'lan-painel' (só o dono). Ligar,
@@ -40,6 +42,9 @@ export class LanAdmin {
     this.painel = null; // a resposta do 'lan-painel'
     // o formulário do Liberar; quando: 'entrar' (começa quando a pessoa entrar) ou 'marcar' (num dia e hora)
     this.lib = { conta: '', maquina: 'ps5', jogo: '', tempo: '1', quando: 'entrar', dia: '', hora: -1 };
+    // o formulário do Pacote: começa no dia e hora, horasDia horas por dia, dias dias seguidos
+    this.pac = { conta: '', maquina: 'ps5', jogo: '', dia: '', hora: -1, horasDia: 3, dias: 20 };
+    this.pacFeito = null; // o último pacote gerado (o link para mandar)
     this.jogos = null; // os jogos do PC da casa (para o Liberar no PC)
     this.testeTimer = 0;
     this.ocupado = false;
@@ -63,11 +68,28 @@ export class LanAdmin {
         this.lib.conta = e.target.value;
         this.marcarContas();
         this.textoLiberar();
+      } else if (e.target.name === 'pac-conta') {
+        this.pac.conta = e.target.value;
+        this.marcarContas();
+        this.textoPacote();
       }
     });
     this.$('.lanadm-corpo').addEventListener('change', (e) => {
       const n = e.target.name;
-      if (n === 'jogo') this.lib.jogo = e.target.value;
+      if (n === 'pac-jogo') this.pac.jogo = e.target.value;
+      else if (n === 'pac-dia') {
+        this.pac.dia = e.target.value;
+        this.textoPacote();
+      } else if (n === 'pac-hora' || n === 'pac-horas' || n === 'pac-dias') {
+        this.pac[{ 'pac-hora': 'hora', 'pac-horas': 'horasDia', 'pac-dias': 'dias' }[n]] = Number(e.target.value);
+        // PS5 (GTA 6): mudou as horas por dia, os dias seguidos vão para o que fecha as ~60 h da história
+        if (n === 'pac-horas' && this.pac.maquina === 'ps5') {
+          this.pac.dias = Math.min(31, Math.ceil(60 / this.pac.horasDia));
+          const sel = this.$('[name="pac-dias"]');
+          if (sel) sel.value = String(this.pac.dias);
+        }
+        this.textoPacote();
+      } else if (n === 'jogo') this.lib.jogo = e.target.value;
       else if (n === 'marca-dia' || n === 'marca-hora') {
         this.lib[n === 'marca-dia' ? 'dia' : 'hora'] = n === 'marca-dia' ? e.target.value : Number(e.target.value);
         this.textoLiberar();
@@ -76,6 +98,7 @@ export class LanAdmin {
     this.$('.lanadm-corpo').addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       if (e.target.name === 'conta') { e.preventDefault(); this.liberar(); }
+      if (e.target.name === 'pac-conta') { e.preventDefault(); this.gerarPacote(); }
       if (e.target.name === 'teste-conta') { e.preventDefault(); this.acao('novo-teste', { conta: e.target.value }); }
     });
   }
@@ -109,6 +132,7 @@ export class LanAdmin {
     for (const s of this.el.querySelectorAll('[data-aba-corpo]')) s.hidden = s.dataset.abaCorpo !== aba;
     this.renderAba(aba);
     if (aba === 'liberar' && this.lib.maquina === 'pc') this.carregarJogos();
+    if (aba === 'pacote' && this.pac.maquina === 'pc') this.carregarJogos();
   }
 
   // o servidor mandou o 'lan' ou a sala mudou (main.js): o que depende disso desenha de novo
@@ -141,6 +165,8 @@ export class LanAdmin {
     this.renderAba('agenda');
     this.renderContas();
     this.renderEsperando();
+    this.renderPacotes();
+    this.textoPacote();
     if (this.aba === 'ajustes' && !this.el.contains(document.activeElement)) this.renderAba('ajustes');
     else this.renderTestes();
   }
@@ -153,14 +179,14 @@ export class LanAdmin {
     } catch {
       this.jogos = [];
     }
-    if (this.aba === 'liberar') this.renderJogo();
+    if (this.aba === 'liberar' || this.aba === 'pacote') this.renderJogo();
   }
 
   // ---------------------------------------------------------------- desenho
   render() {
     this.renderTopo();
     this.irPara(this.aba);
-    for (const a of ['agora', 'liberar', 'agenda', 'ajustes']) if (a !== this.aba) this.renderAba(a);
+    for (const a of ['agora', 'liberar', 'pacote', 'agenda', 'ajustes']) if (a !== this.aba) this.renderAba(a);
   }
 
   renderTopo() {
@@ -183,6 +209,13 @@ export class LanAdmin {
       this.renderJogo();
       this.renderEsperando();
       this.textoLiberar();
+    } else if (aba === 'pacote') {
+      s.innerHTML = this.htmlPacote();
+      this.renderContas();
+      this.renderJogo();
+      this.renderPacotes();
+      this.textoPacote();
+      this.renderPacLink();
     } else if (aba === 'agenda') s.innerHTML = this.htmlAgenda();
     else if (aba === 'ajustes') {
       s.innerHTML = this.htmlAjustes();
@@ -336,31 +369,181 @@ export class LanAdmin {
   }
 
   // as contas na sala agora, num clique (a escolhida fica marcada)
+  // (no Liberar e no Pacote: cada um com a sua caixa e o seu formulário)
   renderContas() {
-    const box = this.$('#lanadm-contas');
-    if (!box) return;
     const contas = this.painel?.naSala || [];
-    box.innerHTML = contas.length
-      ? `<small>Na sala agora:</small>${contas.map((c) => `<button type="button" class="lanadm-conta" data-acao="lib-conta" data-conta="${esc(c)}">${esc(c)}</button>`).join('')}`
-      : '<small>Ninguém com conta na sala agora. A pessoa precisa ter entrado uma vez (no /jogar basta o nome).</small>';
+    for (const [id, acao] of [['#lanadm-contas', 'lib-conta'], ['#lanadm-pac-contas', 'pac-conta']]) {
+      const box = this.$(id);
+      if (!box) continue;
+      box.innerHTML = contas.length
+        ? `<small>Na sala agora:</small>${contas.map((c) => `<button type="button" class="lanadm-conta" data-acao="${acao}" data-conta="${esc(c)}">${esc(c)}</button>`).join('')}`
+        : '<small>Ninguém com conta na sala agora. A pessoa precisa ter entrado uma vez (no /jogar basta o nome).</small>';
+    }
     this.marcarContas();
   }
   marcarContas() {
-    const atual = this.lib.conta.trim().toLowerCase();
-    for (const b of this.el.querySelectorAll('.lanadm-conta')) b.setAttribute('aria-pressed', String(b.dataset.conta === atual));
+    for (const [id, form] of [['#lanadm-contas', this.lib], ['#lanadm-pac-contas', this.pac]]) {
+      const atual = form.conta.trim().toLowerCase();
+      for (const b of this.el.querySelectorAll(`${id} .lanadm-conta`)) b.setAttribute('aria-pressed', String(b.dataset.conta === atual));
+    }
   }
 
   renderJogo() {
-    const box = this.$('#lanadm-jogo');
+    for (const [id, form, nome] of [['#lanadm-jogo', this.lib, 'jogo'], ['#lanadm-pac-jogo', this.pac, 'pac-jogo']]) {
+      const box = this.$(id);
+      if (!box) continue;
+      box.hidden = form.maquina !== 'pc';
+      if (box.hidden) continue;
+      const jogos = this.jogos;
+      box.innerHTML = `<label for="${id.slice(1)}-sel">Jogo que abre sozinho no PC</label>
+        <select id="${id.slice(1)}-sel" name="${nome}"${jogos ? '' : ' disabled'}>
+          <option value="">${jogos ? 'Nenhum: só a tela do PC' : 'Carregando os jogos do PC…'}</option>
+          ${(jogos || []).map((j) => `<option value="${esc(j.id)}"${j.id === form.jogo ? ' selected' : ''}>${esc(j.nome)}</option>`).join('')}
+        </select>`;
+    }
+  }
+
+  // ---------------------------------------------------------------- pacote
+  // o dia de começo (os próximos 15) e a hora; horas por dia e dias seguidos; o resumo com o preço vem em textoPacote
+  htmlPacote() {
+    if (!this.cfg().ligada) return this.htmlDesligada('Daqui você monta um pacote de horas com desconto para alguém.');
+    const p = this.pac;
+    const agora = this.agoraDe();
+    if (!p.dia) {
+      const prox = agora + 3600_000;
+      p.dia = diaDe(prox);
+      p.hora = Number(new Date(prox).toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: FUSO }));
+    }
+    const dias = Array.from({ length: 15 }, (_, i) => agora + i * 86400_000).map((ms, i) => {
+      const d = diaDe(ms);
+      const nome = i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: FUSO });
+      return `<option value="${d}"${d === p.dia ? ' selected' : ''}>${esc(nome)}</option>`;
+    }).join('');
+    const opcoes = (de, ate, sel, f) => Array.from({ length: ate - de + 1 }, (_, i) => de + i).map((n) => `<option value="${n}"${n === sel ? ' selected' : ''}>${f(n)}</option>`).join('');
+    const pct = Math.round((this.painel?.pacoteDesconto ?? 0.2) * 100);
+    return `<div class="lanadm-form">
+      <p class="lanadm-dica">O mesmo horário por vários dias seguidos, com <b>${pct}% de desconto</b> sobre a hora da agenda. Você manda o link e a pessoa paga no cartão (dá para parcelar) ou no Pix. As horas ficam travadas na agenda enquanto o link vale (24 h).</p>
+      <div class="lanadm-campo">
+        <label for="lanadm-pac-conta">Para quem</label>
+        <input id="lanadm-pac-conta" name="pac-conta" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta" value="${esc(p.conta)}">
+        <div class="lanadm-contas" id="lanadm-pac-contas"></div>
+      </div>
+      <div class="lanadm-campo">
+        <span class="lanadm-rot">Máquina</span>
+        <div class="lanadm-seg">${ORDEM.map((m) => `<button type="button" data-acao="pac-maquina" data-m="${m}" aria-pressed="${p.maquina === m}">${icon(m === 'ps5' ? 'console' : 'pc', 16)} ${MAQ[m]}</button>`).join('')}</div>
+      </div>
+      <div class="lanadm-campo" id="lanadm-pac-jogo"></div>
+      <div class="lanadm-horas">
+        <label>Começa<select name="pac-dia">${dias}</select></label>
+        <label>Às<select name="pac-hora">${opcoes(0, 23, p.hora, hh)}</select></label>
+      </div>
+      <div class="lanadm-horas">
+        <label>Horas por dia<select name="pac-horas">${opcoes(1, 12, p.horasDia, (n) => `${n} h`)}</select></label>
+        <label>Dias seguidos<select name="pac-dias">${opcoes(1, 31, p.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`)}</select></label>
+      </div>
+      <div class="lanadm-pac-resumo" id="lanadm-pac-resumo"></div>
+      <button type="button" class="primary block" data-acao="pac-gerar" id="lanadm-pac-gerar">${icon('link', 16)} Gerar link de pagamento</button>
+      <div id="lanadm-pac-link"></div>
+    </div>
+    <div class="lanadm-sub largo">
+      <span>${icon('moeda', 14)} Pacotes</span>
+      <div id="lanadm-pacotes"><small class="lanadm-nada">Carregando…</small></div>
+    </div>`;
+  }
+
+  // as horas do pacote no formulário: { horas, inicio, ultimo (começo do último dia), fim, cheio, valor, unidade }
+  contaPacote() {
+    const p = this.pac;
+    const horas = p.horasDia * p.dias;
+    const [y, m, d] = p.dia.split('-').map(Number);
+    const inicio = Date.UTC(y, m - 1, d, p.hora + 3); // Brasília é UTC−3 (sem horário de verão)
+    const hora = this.painel?.precos?.hora;
+    const desc = this.painel?.pacoteDesconto ?? 0.2;
+    const unidade = hora ? Math.round(hora.valor * (1 - desc)) : null;
+    return { horas, inicio, ultimo: inicio + (p.dias - 1) * 86400_000, fim: inicio + (p.dias - 1) * 86400_000 + p.horasDia * 3600_000, cheio: hora && { valor: hora.valor * horas, moeda: hora.moeda }, valor: hora && { valor: unidade * horas, moeda: hora.moeda }, unidade: hora && { valor: unidade, moeda: hora.moeda }, desc };
+  }
+
+  textoPacote() {
+    const box = this.$('#lanadm-pac-resumo');
+    if (!box || !this.pac.dia) return;
+    const p = this.pac;
+    const c = this.contaPacote();
+    const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
+    const conta = p.conta.trim() || 'A conta';
+    const periodo = p.dias > 1 ? `todo dia, de ${dm(c.inicio)} a ${dm(c.ultimo)}` : `no dia ${dm(c.inicio)}`;
+    const semStripe = this.painel && !this.painel.stripe;
+    box.innerHTML = `<p class="lanadm-explica">${esc(conta)} fica com o ${MAQ[p.maquina]} das ${hh(p.hora)} às ${hh((p.hora + p.horasDia) % 24 || 24)}, ${periodo}: <b>${c.horas} hora${c.horas > 1 ? 's' : ''}</b>.</p>
+      ${semStripe ? '<div class="lanadm-aviso">Pagamento desligado: falta a chave da Stripe (STRIPE_KEY) no servidor.</div>'
+        : `<div class="lanadm-precos">
+          <div><span>Preço cheio</span><b class="riscado">${dinheiro(c.cheio)}</b></div>
+          <div><span>Com ${Math.round(c.desc * 100)}% de desconto</span><b class="destaque">${dinheiro(c.valor)}</b></div>
+          <div><span>Sai a hora por</span><b>${dinheiro(c.unidade)}</b></div>
+        </div>`}`;
+    const b = this.$('#lanadm-pac-gerar');
+    if (b) b.disabled = !!semStripe;
+  }
+
+  // o texto para mandar no WhatsApp com o link
+  msgPacote(r) {
+    const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
+    const ultimo = r.fim - r.horasDia * 3600_000;
+    const periodo = r.dias > 1 ? `todo dia de ${dm(r.inicio)} a ${dm(ultimo)}` : `no dia ${dm(r.inicio)}`;
+    const ate = `${diaDe(r.ate) === diaDe(this.agoraDe()) ? 'hoje' : 'amanhã'} às ${hora(r.ate)}`;
+    return `Pacote ${r.maquina}${r.jogoNome ? ` (${r.jogoNome})` : ''} para ${r.conta}: ${r.horasDia} h por dia, das ${hh(r.hora)} às ${hh((r.hora + r.horasDia) % 24 || 24)}, ${periodo} (${r.horas} horas). `
+      + `De ${dinheiro({ valor: r.cheio, moeda: r.moeda })} por ${dinheiro({ valor: r.valor, moeda: r.moeda })} (${Math.round(r.desconto * 100)}% de desconto)${r.parcelado ? ', dá para parcelar no cartão' : ''} ou pagar no Pix. `
+      + `Se as horas acabarem antes de zerar, dá para comprar mais com o mesmo desconto. O horário fica reservado até ${ate}: pague por este link ${r.url}`;
+  }
+
+  renderPacLink() {
+    const box = this.$('#lanadm-pac-link');
     if (!box) return;
-    box.hidden = this.lib.maquina !== 'pc';
-    if (box.hidden) return;
-    const jogos = this.jogos;
-    box.innerHTML = `<label for="lanadm-jogo-sel">Jogo que abre sozinho no PC</label>
-      <select id="lanadm-jogo-sel" name="jogo"${jogos ? '' : ' disabled'}>
-        <option value="">${jogos ? 'Nenhum: só a tela do PC' : 'Carregando os jogos do PC…'}</option>
-        ${(jogos || []).map((j) => `<option value="${esc(j.id)}"${j.id === this.lib.jogo ? ' selected' : ''}>${esc(j.nome)}</option>`).join('')}
-      </select>`;
+    const r = this.pacFeito;
+    if (!r) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="lanadm-pac-feito">
+        <b>${icon('link', 16)} Link do pagamento de ${esc(r.conta)}</b>
+        <small>${r.horas} horas por ${dinheiro({ valor: r.valor, moeda: r.moeda })}${r.parcelado ? ' · parcela no cartão' : ' · a sua conta da Stripe não deixou parcelar: só à vista no cartão'} ou Pix · vale até ${hora(r.ate)}${diaDe(r.ate) !== diaDe(this.agoraDe()) ? ' de amanhã' : ''}</small>
+        <div class="lanadm-link">
+          <input readonly value="${esc(r.url)}" aria-label="Link do pagamento do pacote">
+          <button type="button" class="secondary small" data-acao="pac-copiar" data-link="${esc(r.url)}">${icon('copy', 14)} Copiar</button>
+          <a class="secondary small whats-btn" href="https://wa.me/?text=${encodeURIComponent(this.msgPacote(r))}" target="_blank" rel="noopener">WhatsApp</a>
+        </div>
+      </div>`;
+    hydrateIcons(box);
+  }
+
+  renderPacotes() {
+    const box = this.$('#lanadm-pacotes');
+    if (!box) return;
+    const lista = this.painel?.pacotes || [];
+    const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
+    const certeza = (id) => this.confirmarPac?.id === id && this.confirmarPac.ate > Date.now();
+    box.innerHTML = lista.length
+      ? `<ul class="lanadm-lista">${lista.map((x) => `<li>
+          <span class="lanadm-tag">${MAQ[x.maquina]}</span>
+          <span class="lanadm-nome"><b>${esc(x.conta)}</b> · ${dm(x.inicio)} a ${dm(x.fim - 1)}${x.jogoNome ? ` · ${esc(x.jogoNome)}` : ''}
+            <small>${x.status === 'pendente' ? `${x.horas} h · esperando o pagamento até ${hora(x.ate)}${diaDe(x.ate) !== diaDe(this.agoraDe()) ? ' de amanhã' : ''}` : `pago · faltam ${x.horas} h`}</small></span>
+          ${x.status === 'pendente' && x.url ? `<button type="button" class="ghost-btn small" data-acao="pac-copiar" data-link="${esc(x.url)}">Copiar link</button>` : ''}
+          ${x.status === 'pendente' ? `<button type="button" class="ghost-btn small${certeza(x.id) ? ' perigo' : ''}" data-acao="pac-cancelar" data-id="${esc(x.id)}">${certeza(x.id) ? 'Clique de novo' : 'Cancelar'}</button>` : ''}
+        </li>`).join('')}</ul>`
+      : `<small class="lanadm-nada">${this.painel ? 'Nenhum pacote esperando pagamento ou com horas por vir.' : 'Carregando…'}</small>`;
+  }
+
+  async gerarPacote() {
+    const p = this.pac;
+    const conta = p.conta.trim().toLowerCase();
+    if (!conta) {
+      this.$('#lanadm-pac-conta')?.focus();
+      return this.toast('Escreva o nome da conta (ou toque em quem está na sala).', 'warn');
+    }
+    const b = this.$('#lanadm-pac-gerar');
+    if (b) b.disabled = true;
+    const r = await this.emitir('lan-pacote', { conta, maquina: p.maquina, dia: p.dia, hora: p.hora, horasDia: p.horasDia, dias: p.dias, jogo: p.maquina === 'pc' ? p.jogo : '' });
+    if (b) b.disabled = false;
+    if (!r?.ok) return this.toast(r?.erro || 'Não deu para gerar o link.', 'error', 7000);
+    this.pacFeito = r;
+    this.renderPacLink();
+    this.toast(`Pacote de ${r.horas} h para ${r.conta} reservado: mande o link para a pessoa pagar.`, 'success', 7000);
+    this.carregar();
   }
 
   textoLiberar() {
@@ -426,7 +609,7 @@ export class LanAdmin {
         <span class="lanadm-hora">${hora(a.inicio)}<small>${hora(a.fim)}</small></span>
         <span class="lanadm-tag ${a.maquina}">${MAQ[a.maquina]}</span>
         <span class="lanadm-nome"><b>${esc(a.conta)}</b>${a.jogoNome ? `<small>${esc(a.jogoNome)}</small>` : ''}</span>
-        <span class="lanadm-pill ${a.liberado ? 'azul' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : 'Pago'}</span>
+        <span class="lanadm-pill ${a.liberado ? 'azul' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : a.pacote ? 'Pacote' : 'Pago'}</span>
         ${a.marcada && a.ids?.length ? `<button type="button" class="ghost-btn small" data-acao="desmarcar" data-ids="${esc(a.ids.join(','))}">Desmarcar</button>` : ''}
       </li>`;
     }
@@ -553,6 +736,30 @@ export class LanAdmin {
       return setTimeout(() => this.$('#lanadm-conta')?.focus(), 30);
     }
     if (a === 'liberar') return this.liberar();
+    if (a === 'pac-maquina') {
+      this.pac.maquina = d.m;
+      for (const b of this.el.querySelectorAll('[data-acao="pac-maquina"]')) b.setAttribute('aria-pressed', String(b.dataset.m === d.m));
+      if (d.m === 'pc') this.carregarJogos();
+      this.renderJogo();
+      return this.textoPacote();
+    }
+    if (a === 'pac-conta') {
+      this.pac.conta = d.conta;
+      const campo = this.$('#lanadm-pac-conta');
+      if (campo) campo.value = d.conta;
+      this.marcarContas();
+      return this.textoPacote();
+    }
+    if (a === 'pac-gerar') return this.gerarPacote();
+    if (a === 'pac-copiar') {
+      try {
+        await navigator.clipboard.writeText(d.link);
+        this.toast('Link do pagamento copiado.', 'success');
+      } catch {
+        this.toast('Não deu para copiar sozinho: selecione o link e aperte Ctrl+C.', 'warn');
+      }
+      return;
+    }
     if (a === 'abrir-aluguel') {
       this.fechar();
       return this.abrirAluguel?.();
@@ -589,6 +796,21 @@ export class LanAdmin {
         this.confirmar = null;
         const r = await this.emitir('lan-encerrar', { maquina: d.m });
         this.toast(r.ok ? `Vez de ${r.conta} no ${r.maquina} encerrada: a máquina ficou livre.` : r.erro || 'Não deu para encerrar.', r.ok ? 'success' : 'error');
+      } else if (a === 'pac-cancelar') {
+        // pede um segundo clique (como o encerrar)
+        if (!(this.confirmarPac?.id === d.id && this.confirmarPac.ate > Date.now())) {
+          this.confirmarPac = { id: d.id, ate: Date.now() + 4000 };
+          this.renderPacotes();
+          setTimeout(() => this.renderPacotes(), 4100);
+          return;
+        }
+        this.confirmarPac = null;
+        const r = await this.emitir('lan-pacote-cancelar', { id: d.id });
+        this.toast(r.ok ? `Pacote de ${r.conta} no ${r.maquina} cancelado: as horas ficaram livres e o link parou de valer.` : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error', 7000);
+        if (r.ok && this.pacFeito?.id === d.id) {
+          this.pacFeito = null;
+          this.renderPacLink();
+        }
       } else if (a === 'desmarcar') {
         const r = await this.emitir('lan-desmarcar', { ids: String(d.ids || '').split(',') });
         this.toast(r.ok ? `Horário de ${r.conta} no ${r.maquina} desmarcado.` : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error');

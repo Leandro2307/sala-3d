@@ -133,6 +133,21 @@
   body.embed { background: transparent; }
   body.embed main { padding: 0 0 4px; }
   body.embed header { display: none; }
+  /* pacote: o mesmo horário vários dias seguidos, com desconto */
+  select { background: rgba(0,0,0,.25); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; font: inherit; font-weight: 600; }
+  select:focus { outline: 0; border-color: rgba(110,231,200,.6); box-shadow: 0 0 0 3px rgba(110,231,200,.15); }
+  select option { background: #14171f; }
+  .pac-campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .pac-campos label { flex: none; }
+  @media (max-width: 560px) { .pac-campos { grid-template-columns: 1fr 1fr; } }
+  .pac-selo { padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 800; }
+  #pac-resumo s { color: var(--muted); }
+  .combo { display: grid; gap: 10px; margin: 0 0 12px; padding: 14px; border: 1px solid var(--accent); border-radius: 14px; background: linear-gradient(160deg, rgba(110,231,200,.12), rgba(110,231,200,.03)); }
+  .combo-topo { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .combo > .sub { margin: 0; }
+  .combo-pe { gap: 10px; }
+  .combo-pe .sub { flex: 1 1 220px; margin: 0; }
+  #pac-resumo b { color: var(--accent); }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } * { transition: none !important; } }
 </style>
@@ -215,6 +230,23 @@
       </div>
       <button type="button" class="primary" id="ja-pagar">Pagar e jogar</button>
     </div>
+    <div class="combo" id="pacote" hidden>
+      <div class="combo-topo">
+        <b id="pac-titulo">Combo</b><span class="pac-selo" id="pac-pct">20% off</span>
+      </div>
+      <p class="sub" id="pac-txt">O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.</p>
+      <div class="pac-campos">
+        <label>Começa <select id="pac-dia"></select></label>
+        <label>Às <select id="pac-hora"></select></label>
+        <label>Horas por dia <select id="pac-horas"></select></label>
+        <label>Dias seguidos <select id="pac-dias"></select></label>
+      </div>
+      <div class="row spread combo-pe">
+        <span id="pac-resumo" class="sub"></span>
+        <button type="button" class="primary" id="pac-pagar">Pagar combo</button>
+      </div>
+    </div>
+    <p class="dica" id="pac-ou" hidden>Ou escolha horas avulsas:</p>
     <p class="dica ja-ou" id="ja-ou" hidden>Ou escolha um horário na agenda:</p>
     <div class="dias" id="dias"></div>
     <p class="dica" id="dica-horas">Clique na <b>primeira</b> e na <b>última</b> hora para pegar o intervalo (quantas quiser). Horário de Brasília.</p>
@@ -444,6 +476,64 @@
     const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
     $('#pagar').disabled = !n || faltaJogo;
     $('#pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : n && p ? `Pagar ${dinheiro(p.valor * n, p.moeda)}` : 'Pagar';
+    desenharPacote();
+  }
+
+  // ------------------------------------------------ pacote (o mesmo horário vários dias, com desconto: lanhouse.js pacote)
+  const HORAS_GTA = 60; // o que leva para zerar a história do GTA 6 (o PS5 da casa)
+  const pac = { dia: null, hora: 20, horasDia: 3, dias: 20 };
+  let pacChave = '';
+  const opcoes = (lista, sel, f) => lista.map((v) => `<option value="${v}"${v === sel ? ' selected' : ''}>${f(v)}</option>`).join('');
+  const faixa = (de, ate) => Array.from({ length: Math.max(0, ate - de + 1) }, (_, i) => de + i);
+  const horaAgoraBr = () => Number(new Date().toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }));
+  function desenharPacote() {
+    const c = dados?.pacote;
+    $('#pacote').hidden = !maquina || !c;
+    $('#pac-ou').hidden = $('#pacote').hidden;
+    if ($('#pacote').hidden) return;
+    $('#pac-pct').textContent = `${Math.round(c.desconto * 100)}% off`;
+    // o PS5 da casa é o do GTA 6: a história leva umas 50 a 60 h (3 h por dia por 20 dias = 60 h)
+    const gta = maquina === 'ps5';
+    $('#pac-titulo').textContent = gta ? 'Combo para zerar o GTA 6' : 'Combo de horas';
+    $('#pac-txt').textContent = gta
+      ? 'A história do GTA 6 leva umas 50 a 60 horas. Reserve o mesmo horário vários dias seguidos, com save só seu e a hora mais barata. Se as horas acabarem antes de zerar, é só comprar mais por aqui, com o mesmo desconto. Dá para parcelar no cartão ou pagar no Pix.'
+      : 'O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.';
+    const dias = [];
+    for (let d = dados.hoje; d <= dados.ultimo; d = somaDias(d, 1)) dias.push(d);
+    if (!dias.includes(pac.dia)) pac.dia = dias[0];
+    // hoje: só as horas que ainda não acabaram
+    const horas = faixa(pac.dia === dados.hoje ? Math.max(c.abre, horaAgoraBr()) : c.abre, c.fecha - 1);
+    if (!horas.includes(pac.hora)) pac.hora = horas.includes(20) ? 20 : horas[0] ?? c.abre;
+    // desenha os seletores só quando muda o que eles mostram (o carregar roda a cada minuto)
+    const chave = [dias[0], dias.at(-1), horas.join(','), pac.dia, pac.hora, pac.horasDia, pac.dias, c.maxDias, c.maxHorasDia].join('|');
+    if (chave !== pacChave) {
+      pacChave = chave;
+      $('#pac-dia').innerHTML = opcoes(dias, pac.dia, (d) => (d === dados.hoje ? 'Hoje' : d === somaDias(dados.hoje, 1) ? 'Amanhã' : `${new Date(`${d}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'short', timeZone: 'UTC' }).replace('.', '')} ${dataBr(d).slice(0, 5)}`));
+      $('#pac-hora').innerHTML = horas.length ? opcoes(horas, pac.hora, hh) : '<option>—</option>';
+      $('#pac-horas').innerHTML = opcoes(faixa(1, c.maxHorasDia), pac.horasDia, (n) => `${n} h`);
+      $('#pac-dias').innerHTML = opcoes(faixa(1, c.maxDias), pac.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`);
+    }
+    const p = dados.preco;
+    const n = pac.horasDia * pac.dias;
+    const unidade = p ? Math.round(p.valor * (1 - c.desconto)) : 0;
+    const ultimo = somaDias(pac.dia, pac.dias - 1);
+    const dia24 = c.abre <= 0 && c.fecha >= 24;
+    const passa = !horas.length || (!dia24 && pac.hora + pac.horasDia > c.fecha);
+    const periodo = pac.dias > 1 ? `de ${dataBr(pac.dia).slice(0, 5)} a ${dataBr(ultimo).slice(0, 5)}` : `em ${dataBr(pac.dia).slice(0, 5)}`;
+    $('#pac-resumo').innerHTML = passa
+      ? `A sala aluga até as ${hh(c.fecha % 24)}: comece mais cedo ou com menos horas por dia.`
+      : `${n} horas · ${periodo}, das ${hh(pac.hora)} às ${hh((pac.hora + pac.horasDia) % 24)}${p ? ` · <s>${dinheiro(p.valor * n, p.moeda)}</s> <b>${dinheiro(unidade * n, p.moeda)}</b> (${dinheiro(unidade, p.moeda)} a hora)` : ''}`;
+    const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
+    $('#pac-pagar').disabled = passa || !!faltaJogo || !dados.pagar;
+    $('#pac-pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : p ? `Pagar ${dinheiro(unidade * n, p.moeda)}` : 'Pagar combo';
+  }
+  for (const [id, k] of [['#pac-dia', 'dia'], ['#pac-hora', 'hora'], ['#pac-horas', 'horasDia'], ['#pac-dias', 'dias']]) {
+    $(id).addEventListener('change', (e) => {
+      pac[k] = k === 'dia' ? e.target.value : Number(e.target.value);
+      // PS5 (GTA 6): mudou as horas por dia, os dias seguidos vão para o que fecha as ~60 h da história
+      if (k === 'horasDia' && maquina === 'ps5') pac.dias = Math.min(dados?.pacote?.maxDias || 31, Math.ceil(HORAS_GTA / pac.horasDia));
+      desenharPacote();
+    });
   }
 
   // quem joga agora em cada máquina (aparece nos dois botões)
@@ -661,7 +751,8 @@
   });
   $('#pagar').addEventListener('click', () => pagar({ inicios: [...escolhidas] }, $('#pagar')));
   $('#ja-pagar').addEventListener('click', () => pagar({ agora: true, horas: jaN }, $('#ja-pagar')));
-  async function pagar(oQue, botao) {
+  $('#pac-pagar').addEventListener('click', () => pagar({ dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias }, $('#pac-pagar'), '/lan/pacote'));
+  async function pagar(oQue, botao, rota = '/lan/reservar') {
     if (!conta) {
       $('#form-login').elements.nome.focus();
       return aviso('Entre ou crie sua conta para reservar.', 'info');
@@ -670,7 +761,7 @@
     // dentro da sala o checkout da Stripe abre numa aba nova (ele não abre dentro de uma janela da
     // página); a aba é aberta já no toque, senão o navegador bloqueia
     const aba = embed ? window.open('', '_blank') : null;
-    const r = await post('/lan/reservar', { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
+    const r = await post(rota, { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
     botao.disabled = false;
     if (sairPorLogin(r) || !r.ok) {
       aba?.close();
@@ -694,7 +785,10 @@
       const h0 = r.horas[0] || {};
       aviso(`Pagamento confirmado! ${h0.maquina || ''}${h0.jogo ? ` (${h0.jogo})` : ''}: pode jogar agora, até as ${hm(r.agoraAte)}. Entre na sala com a sua conta${h0.jogo ? ': o jogo já vai estar abrindo' : ''}. Pode fechar esta aba.`, 'ok');
     } else if (r.ok && r.status === 'paga') {
-      const quando = r.horas.map((h) => `${dataBr(h.dia)} às ${hh(h.hora)}`).join(', ');
+      // pacote (dezenas de horas): o primeiro e o último dia, sem listar hora por hora
+      const quando = r.horas.length > 6
+        ? `${r.horas.length} horas, de ${dataBr(r.horas[0].dia)} a ${dataBr(r.horas.at(-1).dia)} (veja em "Minhas reservas")`
+        : r.horas.map((h) => `${dataBr(h.dia)} às ${hh(h.hora)}`).join(', ');
       const h0 = r.horas[0] || {};
       aviso(`Pagamento confirmado! ${h0.maquina || ''}${h0.jogo ? ` (${h0.jogo})` : ''}: ${quando}. Na hora, entre na sala com a sua conta${h0.jogo ? ': o jogo já vai estar abrindo' : ' para jogar'}. Pode fechar esta aba.${r.devolver ? ' Parte das horas já tinha sido ocupada quando o pagamento caiu: o valor delas será devolvido.' : ''}`, r.devolver ? 'info' : 'ok');
     } else if (r.ok && r.status === 'devolver') {

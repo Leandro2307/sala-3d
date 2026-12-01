@@ -43,6 +43,14 @@ const TOKEN_DIAS = 30;
 const TESTE_MS = 2 * 60_000;
 const ATE_NOVO = 'ate-novo'; // a sessão do liberado "até alguém novo entrar" (ver abertaDe)
 const MARCADA = 'marcada'; // a sessão do horário de graça que o dono marca num dia e hora (ver marcar)
+// Pacote (pedido de 2026-12-01: dois clientes querem alugar o PS5 para zerar o GTA 6): o dono monta no modal da lan
+// house o mesmo horário por vários dias seguidos para uma conta, com desconto sobre a hora da agenda, e manda o link
+// do pagamento (cartão parcelado ou Pix). As horas ficam seguras enquanto o link vale (o máximo da Stripe é 24 h).
+const PACOTE_DESCONTO = 0.2;
+const PACOTE_ESPERA = 24 * HORA - 5 * 60_000;
+const PACOTE_MAX_DIAS = 31;
+const PACOTE_MAX_HORAS_DIA = 12;
+const JOGO_PS5 = 'GTA 6'; // o PS5 da casa é o do GTA 6 (pedido de 2026-12-01): o combo dele leva o nome do jogo
 
 // o nome é o da pessoa (com acento e espaço); a conta é ele em minúsculas, então "Ana" e "ana" são a mesma
 const limparNome = (n) => String(n ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -68,6 +76,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   const reservas = new Map(); // id -> reserva (só as de ontem para a frente ficam na memória)
   const testes = new Map(); // "sala|c:conta" ou "sala|ip:1.2.3.4" -> { conta, fim }
   let preco = null; // { id, valor (centavos), moeda }
+  const linksPacote = new Map(); // sessão da Stripe -> url do pagamento do pacote (só na memória: some ao reiniciar)
 
   // ---------------------------------------------------------- Stripe (sem SDK: só fetch)
   async function stripe(metodo, caminho, corpo) {
@@ -297,11 +306,13 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       for (const r of tarde) console.warn(`[lan] DEVOLVER ${r.conta}: pagou ${diaDe(r.inicio)} ${horaDe(r.inicio)}h tarde demais (${sessao.slice(0, 24)})`);
     } else if (s.status === 'expired') await mudarStatus(pendentes, 'cancelada');
     // Pix gerado e ainda não pago: segura a hora só até o código vencer. O prazo conta de quando o
-    // servidor viu (nunca antes do de verdade), e não passa do último Pix possível deste checkout.
+    // servidor viu (nunca antes do de verdade), e não passa do último Pix possível deste checkout
+    // (o checkout do pacote vale quase 24 h, o da agenda 31 min).
     else if (s.status === 'complete') {
+      const fimCheckout = s.expires_at ? s.expires_at * 1000 : 0;
       for (const r of pendentes) {
         if (r.pixAte) continue;
-        r.pixAte = Math.min(agora + PIX_MS, r.criada + ESPERA_CHECKOUT + PIX_MS) + FOLGA_PIX;
+        r.pixAte = Math.min(agora + PIX_MS, (fimCheckout || r.criada + ESPERA_CHECKOUT) + PIX_MS) + FOLGA_PIX;
         r.expira = r.pixAte;
         await guardar(r);
       }
@@ -512,7 +523,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const jogarAgora = lim.max ? { inicio: inicioAgora(agora), max: lim.max, livreAte: lim.livreAte, dia24: lim.dia24, preco: pAgora && { valor: pAgora.valor, moeda: pAgora.moeda }, promo } : null;
       // testou e nunca pagou: a página oferece deixar o WhatsApp para avisos de promoção (lan.html)
       const pedirWhats = !!conta && testes.has(`${sala}|c:${conta}`) && !(await jaPagou(conta, agora));
-      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
+      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pacote: { desconto: PACOTE_DESCONTO, maxDias: PACOTE_MAX_DIAS, maxHorasDia: PACOTE_MAX_HORAS_DIA, abre: cfg.abre, fecha: cfg.fecha }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
     });
 
     // os jogos do PC da casa, para escolher ao alugar o PC
@@ -665,6 +676,31 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       } catch (err) {
         for (const r of lista) reservas.delete(r.id);
         console.warn('[lan] checkout', err.message);
+        res.json({ ok: false, erro: 'Não deu para abrir o pagamento agora. Tente de novo.' });
+      }
+    });
+
+    // pacote com desconto montado pela própria pessoa: o mesmo horário vários dias seguidos (pacote, cliente)
+    app.post('/lan/pacote', json, async (req, res) => {
+      const b = req.body || {};
+      const conta = await contaValida(b.token);
+      if (!conta) return res.json({ ok: false, erro: 'login' });
+      const sala = idDaSala(b.sala);
+      const maquina = maquinaDe(b.maquina);
+      const cfg = (await configDaSala(sala)).lanhouse;
+      if (!cfg?.ligada) return res.json({ ok: false, erro: 'Esta sala não está alugando horários.' });
+      // PC: o jogo que abre sozinho (precisa escolher um, se o PC da casa tem a lista)
+      let jogo = '';
+      if (maquina === 'pc') {
+        const jogos = await jogosDaSala(sala);
+        jogo = jogos.find((j) => j.id === String(b.jogo ?? ''))?.id || '';
+        if (jogos.length && !jogo) return res.json({ ok: false, erro: 'Escolha o jogo que você vai jogar.' });
+      }
+      try {
+        const r = await pacote({ sala, maquina, conta, dia: b.dia, hora: b.hora, horasDia: b.horasDia, dias: b.dias, jogo, origem: origemDe(req), cliente: true, cfg, dublagem: b.dublagem === false ? false : null });
+        res.json(r.ok ? { ok: true, url: r.url, horas: r.horas, valor: r.valor } : r);
+      } catch (err) {
+        console.warn('[lan] pacote do cliente', err.message);
         res.json({ ok: false, erro: 'Não deu para abrir o pagamento agora. Tente de novo.' });
       }
     });
@@ -830,19 +866,35 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     const horas = daSala
       .filter((r) => r.status === 'paga' && !(r.fimCedo && r.fimCedo <= agora) && r.inicio + HORA > agora && r.inicio < agora + 48 * HORA)
       // o liberado no meio da hora começa quando foi criado (a reserva guarda a hora cheia)
-      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: Math.max(r.inicio, r.sessao === 'cortesia' ? r.criada || 0 : 0), fim: r.fimCedo || r.inicio + HORA, liberado: r.sessao === 'cortesia' || r.sessao === MARCADA, marcada: r.sessao === MARCADA, ids: r.sessao === MARCADA ? [r.id] : undefined, jogoNome: r.jogoNome || null }))
+      .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: Math.max(r.inicio, r.sessao === 'cortesia' ? r.criada || 0 : 0), fim: r.fimCedo || r.inicio + HORA, liberado: r.sessao === 'cortesia' || r.sessao === MARCADA, marcada: r.sessao === MARCADA, pacote: !!r.pacote, ids: r.sessao === MARCADA ? [r.id] : undefined, jogoNome: r.jogoNome || null }))
       .sort((a, b) => a.maquina.localeCompare(b.maquina) || a.inicio - b.inicio);
     const agenda = [];
     for (const h of horas) {
       const u = agenda.at(-1);
-      if (u && u.maquina === h.maquina && u.conta === h.conta && u.fim === h.inicio && u.liberado === h.liberado && u.marcada === h.marcada) {
+      if (u && u.maquina === h.maquina && u.conta === h.conta && u.fim === h.inicio && u.liberado === h.liberado && u.marcada === h.marcada && u.pacote === h.pacote) {
         u.fim = h.fim;
         if (h.ids) u.ids.push(...h.ids);
       } else agenda.push({ ...h, ids: h.ids && [...h.ids] });
     }
     agenda.sort((a, b) => a.inicio - b.inicio);
-    const pagando = daSala.filter((r) => r.status === 'pendente' && r.expira > agora)
+    // o pacote esperando o pagamento sai à parte (em "pacotes"): são dezenas de horas
+    const pagando = daSala.filter((r) => r.status === 'pendente' && r.expira > agora && !r.pacote)
       .map((r) => ({ maquina: maquinaDe(r.maquina), conta: r.conta, inicio: r.inicio }));
+    // os pacotes esperando o pagamento ou com horas pagas ainda por vir: uma linha cada
+    const porPacote = new Map();
+    for (const r of daSala) {
+      if (!r.pacote) continue;
+      const esperando = r.status === 'pendente' && r.expira > agora;
+      const vindo = r.status === 'paga' && r.inicio + HORA > agora;
+      if (!esperando && !vindo) continue;
+      const g = porPacote.get(r.pacote) || { id: r.pacote, conta: r.conta, maquina: maquinaDe(r.maquina), jogoNome: r.jogoNome || null, status: 'paga', inicio: r.inicio, fim: r.inicio + HORA, horas: 0, ate: 0, url: null };
+      g.horas++;
+      g.inicio = Math.min(g.inicio, r.inicio);
+      g.fim = Math.max(g.fim, r.inicio + HORA);
+      if (esperando) Object.assign(g, { status: 'pendente', ate: Math.max(g.ate, r.expira), url: linksPacote.get(r.sessao) || g.url });
+      porPacote.set(r.pacote, g);
+    }
+    const pacotes = [...porPacote.values()].sort((a, b) => a.inicio - b.inicio);
     const esperando = daSala.filter((r) => r.status === 'aguardando')
       .map((r) => ({ id: r.id, maquina: maquinaDe(r.maquina), conta: r.conta, ateNovo: r.sessao === ATE_NOVO, minutos: r.sessao === ATE_NOVO ? 0 : Math.round(r.expira / 60_000), jogoNome: r.jogoNome || null }));
     const prefixo = `${sala}|c:`;
@@ -857,7 +909,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       } catch { return null; }
     };
     const whatsapp = banco.listarWhatsapp ? await banco.listarWhatsapp().catch(() => []) : [];
-    return { agenda, pagando, esperando, testes: testesRecentes, whatsapp, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+    return { agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
   }
 
   // o dono desfaz um tempo liberado que ainda não começou (a pessoa não entrou)
@@ -914,6 +966,156 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { ok: true, conta: lista[0].conta, maquina: MAQUINAS[maquinaDe(lista[0].maquina)] };
   }
 
+  // O dono monta um pacote (PACOTE_*): "horasDia" horas a partir de "hora", "dias" dias seguidos a partir de "dia", para
+  // uma conta, com PACOTE_DESCONTO sobre a hora da agenda. As horas ficam pendentes (seguras para os outros) enquanto o
+  // link vale; o dono manda o link e a pessoa paga no cartão (parcelado, se a conta da Stripe deixa) ou no Pix. Pago,
+  // as horas viram pagas como as da agenda (conferirSessao). Pode passar dos DIAS_A_FRENTE e do horário de aluguel.
+  // cliente: a própria pessoa monta na página de aluguel (/lan/pacote): só dentro do horário de aluguel (cfg), o link
+  // vale o tempo de um checkout normal (ela paga na hora), a fila da vez vale como no /lan/reservar e um checkout
+  // dela que ainda segura alguma dessas horas é fechado antes (como no /lan/reservar).
+  async function pacote({ sala, maquina, conta, dia, hora, horasDia, dias, jogo: jogoId, origem, cliente = false, cfg = null, dublagem = null }, agora = Date.now()) {
+    if (!CHAVE) return { ok: false, erro: 'O pagamento não está configurado: falta a chave da Stripe (STRIPE_KEY) no servidor.' };
+    const nome = limparNome(conta);
+    if (!nomeValido(nome)) return { ok: false, erro: 'Nome de conta inválido.' };
+    const h = Math.floor(Number(hora));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia || '')) || !(h >= 0 && h <= 23)) return { ok: false, erro: 'Escolha o dia e a hora do começo.' };
+    const n = Math.min(PACOTE_MAX_HORAS_DIA, Math.max(1, Math.floor(Number(horasDia)) || 1));
+    const d = Math.min(PACOTE_MAX_DIAS, Math.max(1, Math.floor(Number(dias)) || 1));
+    const inicio = inicioDaHora(String(dia), h);
+    if (inicio + HORA <= agora) return { ok: false, erro: 'Esse horário já passou: comece numa hora que ainda não acabou.' };
+    if (inicio > agora + DIAS_A_FRENTE * 86400_000) return { ok: false, erro: `O pacote começa em até ${DIAS_A_FRENTE} dias.` };
+    const c = await banco.lerConta(nome).catch(() => null);
+    if (!c) return { ok: false, erro: `Não existe a conta "${nome}". Ela precisa entrar uma vez (no /jogar basta o nome).` };
+    const m = maquinaDe(maquina);
+    let jogo = null;
+    if (m === 'pc' && jogoId) {
+      jogo = (await jogosDaSala(sala).catch(() => [])).find((j) => j.id === String(jogoId)) || null;
+      if (!jogo) return { ok: false, erro: 'Esse jogo não está na lista do PC da casa.' };
+    }
+    const slots = [];
+    for (let i = 0; i < d; i++) for (let j = 0; j < n; j++) slots.push(inicio + i * 86400_000 + j * HORA);
+    if (cliente) {
+      const fora = slots.find((s) => horaDe(s) < cfg.abre || horaDe(s) >= cfg.fecha);
+      if (fora !== undefined) return { ok: false, erro: `A sala aluga das ${cfg.abre}h às ${cfg.fecha}h: ${n} hora${n > 1 ? 's' : ''} a partir das ${h}h passa do horário.` };
+      if (slots.includes(Math.floor(agora / HORA) * HORA)) {
+        const primeiro = filaBloqueia?.(sala, m, nome);
+        if (primeiro) return { ok: false, erro: `${primeiro} é o 1º da fila do ${MAQUINAS[m]} e tem a preferência agora. Comece o pacote numa hora mais à frente.` };
+      }
+      // checkout dela de antes (voltou sem pagar) com alguma dessas horas: fecha e solta (o Pix gerado não)
+      const minhas = slots.map((s) => daHora(sala, m, s, agora)).filter((r) => r && r.conta === nome && r.status === 'pendente');
+      for (const sessao of new Set(minhas.map((r) => r.sessao).filter(Boolean))) {
+        const pix = await pixAberto(sessao).catch(() => null);
+        if (pix) return { ok: false, erro: `Você já gerou um Pix para uma dessas horas. Pague por ele no app do banco ou espere ele vencer (uns ${Math.max(1, Math.ceil((pix.ate - Date.now()) / 60_000))} min).` };
+        try {
+          await stripe('POST', `checkout/sessions/${encodeURIComponent(sessao)}/expire`, {});
+        } catch {
+          const l = await conferirSessao(sessao).catch(() => null);
+          if (!l || l.some((r) => r.status === 'pendente')) return { ok: false, erro: 'O pagamento anterior dessas horas ainda está aberto. Tente de novo em 1 minuto.' };
+        }
+        await mudarStatus([...reservas.values()].filter((r) => r.sessao === sessao && r.status === 'pendente'), 'cancelada');
+        linksPacote.delete(sessao);
+      }
+    }
+    const tomadas = slots.filter((s) => daHora(sala, m, s, agora));
+    if (tomadas.length && cliente) {
+      const s = tomadas[0];
+      return { ok: false, erro: `As ${horaDe(s)}h do dia ${diaDe(s).split('-').reverse().slice(0, 2).join('/')} já estão reservadas${tomadas.length > 1 ? `, e mais ${tomadas.length - 1} hora${tomadas.length > 2 ? 's' : ''} do pacote` : ''}. Escolha outra hora de começo ou menos dias.` };
+    }
+    if (tomadas.length) {
+      const s = tomadas[0];
+      const tem = daHora(sala, m, s, agora);
+      return { ok: false, erro: `As ${horaDe(s)}h do dia ${diaDe(s).split('-').reverse().slice(0, 2).join('/')} no ${MAQUINAS[m]} já são de ${tem.conta}${tem.status === 'pendente' ? ' (pagando agora)' : ''}${tomadas.length > 1 ? `, e mais ${tomadas.length - 1} hora${tomadas.length > 2 ? 's' : ''} do pacote também` : ''}. Escolha outra hora ou menos dias.` };
+    }
+    let p;
+    try {
+      p = await lerPreco(PRODUTO);
+    } catch (err) {
+      console.warn('[lan] pacote: preço', err.message);
+      return { ok: false, erro: 'Não deu para ler o preço da hora na Stripe agora. Tente de novo.' };
+    }
+    const unidade = Math.round(p.valor * (1 - PACOTE_DESCONTO));
+    const nomeJogo = jogo?.nome || (m === 'ps5' ? JOGO_PS5 : null);
+    const id = crypto.randomBytes(8).toString('hex');
+    const espera = cliente ? ESPERA_CHECKOUT : PACOTE_ESPERA;
+    const lista = slots.map((s) => ({
+      id: crypto.randomBytes(12).toString('hex'), sala, maquina: m, conta: nome, inicio: s, status: 'pendente', sessao: null, expira: agora + espera, criada: agora,
+      jogo: jogo?.id || null, jogoNome: nomeJogo, dublagem: m === 'ps5' && dublagem === false ? 0 : null, pacote: id,
+    }));
+    for (const r of lista) reservas.set(r.id, r);
+    const fim = slots.at(-1) + HORA;
+    const dm = (ms) => diaDe(ms).split('-').reverse().slice(0, 2).join('/');
+    const quando = `${n} h por dia, das ${h}h às ${(h + n) % 24}h, de ${dm(inicio)} a ${dm(slots.at(-1))}`;
+    const pct = Math.round(PACOTE_DESCONTO * 100);
+    const volta = `${origem}/lan?sala=${encodeURIComponent(sala)}`;
+    const corpo = {
+      mode: 'payment',
+      'line_items[0][price_data][currency]': p.moeda,
+      'line_items[0][price_data][unit_amount]': String(unidade),
+      'line_items[0][price_data][product_data][name]': `${m === 'ps5' ? `Combo para zerar o ${JOGO_PS5} (PS5)` : `Combo ${MAQUINAS[m]}${jogo ? ` (${jogo.nome})` : ''}`}: ${slots.length} horas com ${pct}% de desconto`.slice(0, 250),
+      'line_items[0][price_data][product_data][description]': quando.slice(0, 250),
+      'line_items[0][quantity]': String(slots.length),
+      success_url: `${volta}&pago={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${volta}&cancelado=1`,
+      expires_at: String(Math.floor((agora + espera) / 1000)),
+      'payment_method_options[pix][expires_after_seconds]': String(PIX_MS / 1000),
+      client_reference_id: nome,
+      'metadata[sala]': sala,
+      'metadata[maquina]': MAQUINAS[m],
+      'metadata[conta]': nome,
+      'metadata[pacote]': `${slots.length} h (${quando}), ${pct}% de desconto`.slice(0, 450),
+      ...(nomeJogo ? { 'metadata[jogo]': nomeJogo } : {}),
+      ...(m === 'ps5' && cliente ? { 'metadata[dublagem]': dublagem === false ? 'não' : 'sim' } : {}),
+      'payment_intent_data[description]': `Combo ${MAQUINAS[m]}${nomeJogo ? ` (${nomeJogo})` : ''} — sala ${sala} — ${nome} — ${quando}`.slice(0, 900),
+    };
+    let s;
+    let parcelado = true;
+    try {
+      // parcelar no cartão (Brasil): a Stripe mostra as parcelas que o cartão aceita. Conta que não deixa: sem parcelar
+      try {
+        s = await stripe('POST', 'checkout/sessions', { ...corpo, 'payment_method_options[card][installments][enabled]': 'true' });
+      } catch (err) {
+        if (!/install/i.test(err.message)) throw err;
+        console.warn('[lan] pacote sem parcelar:', err.message);
+        parcelado = false;
+        s = await stripe('POST', 'checkout/sessions', corpo);
+      }
+    } catch (err) {
+      for (const r of lista) reservas.delete(r.id);
+      console.warn('[lan] pacote: checkout', err.message);
+      return { ok: false, erro: 'Não deu para gerar o link de pagamento agora. Tente de novo.' };
+    }
+    for (const r of lista) {
+      r.sessao = s.id;
+      r.expira = s.expires_at * 1000;
+      await guardar(r);
+    }
+    linksPacote.set(s.id, s.url);
+    aoMudar?.(sala);
+    console.log(`[lan] ${sala} ${MAQUINAS[m]} (${nome}): pacote de ${slots.length} h (${quando})${cliente ? ' montado por ela' : ''}, esperando o pagamento`);
+    return { ok: true, id, url: s.url, ate: s.expires_at * 1000, conta: nome, maquina: MAQUINAS[m], jogoNome: nomeJogo, inicio, fim, horas: slots.length, horasDia: n, dias: d, hora: h, valor: unidade * slots.length, cheio: p.valor * slots.length, unidade, moeda: p.moeda, desconto: PACOTE_DESCONTO, parcelado };
+  }
+
+  // o dono cancela um pacote que ainda espera o pagamento: fecha o link na Stripe e solta as horas
+  async function cancelarPacote(sala, id) {
+    const lista = [...reservas.values()].filter((r) => r.sala === sala && r.pacote === String(id || '') && r.status === 'pendente');
+    if (!lista.length) return { ok: false, erro: 'Esse pacote já foi pago, cancelado ou não existe mais.' };
+    for (const sessao of new Set(lista.map((r) => r.sessao).filter(Boolean))) {
+      // Pix gerado: fechar o checkout cancelaria o Pix que a pessoa pode estar pagando (ver /lan/reservar)
+      if (await pixAberto(sessao).catch(() => null)) return { ok: false, erro: 'A pessoa gerou um Pix desse pacote agora. Espere uns minutos (o Pix vence em 10 min) e tente de novo.' };
+      try {
+        await stripe('POST', `checkout/sessions/${encodeURIComponent(sessao)}/expire`, {});
+      } catch {
+        // não fechou: pode ter sido pago agora
+        const l = await conferirSessao(sessao).catch(() => null);
+        if (!l) return { ok: false, erro: 'Não deu para falar com a Stripe agora. Tente de novo em 1 minuto.' };
+        if (l.some((r) => r.status === 'paga')) return { ok: false, erro: 'Esse pacote acabou de ser pago: as horas ficaram com a pessoa.' };
+      }
+      linksPacote.delete(sessao);
+    }
+    await mudarStatus(lista.filter((r) => r.status === 'pendente'), 'cancelada');
+    return { ok: true, conta: lista[0].conta, maquina: MAQUINAS[maquinaDe(lista[0].maquina)] };
+  }
+
   // o dono dá outro teste grátis a uma conta: some a marca da conta e a do IP de onde ela testou
   async function novoTeste(sala, conta) {
     const nome = limparNome(conta);
@@ -941,5 +1143,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, marcar, desmarcar, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, marcar, desmarcar, pacote, cancelarPacote, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };
