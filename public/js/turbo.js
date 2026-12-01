@@ -238,6 +238,18 @@ const PING_MS = 500;
 const DEC_FILA_MAX = 8;
 const DEC_RAPIDO_MS = 10; // quem decodifica em até isto...
 const DEC_FILA_RAJADA = 36; // ...esvazia uma rajada deste tamanho em menos de 0,4 s
+// O limite da fila pelo tempo que ela leva para esvaziar (limiteFilaDec), e não só 8 quadros. Relatórios de
+// 2026-12-01: nos celulares todo descarte foi com a fila em 9 (~290 vezes), inclusive nos que decodificavam
+// o 540p em 10–14 ms. O Wi-Fi do celular para 100–250 ms e entrega 9+ quadros juntos, que eles esvaziariam
+// em ~120 ms; jogar fora custava a espera do quadro-chave (a ida e volta mais o quadro grande na rede
+// apertada: meio segundo ou mais de imagem parada) — a travada curta virava longa.
+const DEC_FILA_MS = 300;
+const DEC_SEM_MEDIDA_MS = 20; // antes do primeiro quadro sair do decodificador
+export function limiteFilaDec(decMs) {
+  if (decMs != null && decMs <= DEC_RAPIDO_MS) return DEC_FILA_RAJADA;
+  const ms = decMs > 0 ? decMs : DEC_SEM_MEDIDA_MS;
+  return Math.max(DEC_FILA_MAX, Math.min(DEC_FILA_RAJADA, Math.round(DEC_FILA_MS / ms)));
+}
 const SEGURANDO = 3; // quadros dentro do decodificador depois de ele já ter soltado algum...
 const SEGURANDO_QUADROS = 15; // ...em tantos quadros seguidos: ele está guardando (TurboRecebe.segurando)
 const pct = (v, p) => {
@@ -2491,7 +2503,7 @@ export class TurboRecebe {
     }
     // um decodificador rápido com a fila cheia é rajada (a rede parou e entregou tudo junto): ele esvazia sozinho
     const decMs = mediana(s.conta.decMs);
-    if ((s.dec.decodeQueueSize ?? 0) > (decMs != null && decMs <= DEC_RAPIDO_MS ? DEC_FILA_RAJADA : DEC_FILA_MAX)) {
+    if ((s.dec.decodeQueueSize ?? 0) > limiteFilaDec(decMs)) {
       s.conta.decAtrasou = (s.conta.decAtrasou || 0) + 1;
       if (performance.now() - (s.decAtrasouEm || 0) > 5000) {
         s.decAtrasouEm = performance.now();

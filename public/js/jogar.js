@@ -1466,7 +1466,8 @@ function ligarTurbo() {
   turboRecebe.lisoMax = p?.lisoMax ?? LISO_MAX;
   turboRecebe.realce = comRealce();
   turboRecebe.tratamento = comTratamento();
-  turboRecebe.ligar(jogandoLa.key, jogandoLa.video, opcoesJogo.get('rapido') ? 720 : 1080);
+  avisarDeCara();
+  turboRecebe.ligar(jogandoLa.key, jogandoLa.video, Math.min(opcoesJogo.get('rapido') ? 720 : 1080, alturaDoAparelho()));
   diagJogo.evento('modo turbo ligado', { nitidez: turboRecebe.realce, tratamento: turboRecebe.tratamento, liso: opcoesJogo.get('turboLiso'), vidaMs: turboRecebe.vidaMs, h265: turboRecebe.h265, lisoPct: turboRecebe.lisoPct, lisoMaxMs: turboRecebe.lisoMax, menosFila: !SINCRONIA, canal: CANAL_CONFIAVEL ? 'confiável' : 'com prazo' });
 }
 let aplicandoPreset = false;
@@ -1521,11 +1522,64 @@ const FRACO_DEC_MS = 20; // por quadro, em 1080p
 const FRACO_AMOSTRAS = 8; // as últimas (16 s): FRACO_LENTAS delas acima do FRACO_DEC_MS
 const FRACO_LENTAS = 6;
 const MODO_720 = 15;
-const aparelho = { ate: 0, lentas: [], recusas720: 0 };
-try { aparelho.ate = Number(localStorage.getItem(FRACO_CHAVE)) || 0; } catch { /* sem armazenamento */ }
-const so720 = () => aparelho.ate > Date.now();
+// Relatórios de 2026-12-01 (teste grátis pelo celular): os Android de 4 GB (Mali-G52/G57, Adreno 5xx/610,
+// PowerVR) decodificavam o 1080p em 35–137 ms por quadro e entravam nele — os primeiros 16–30 s a 3–30 qps,
+// justo no começo do teste grátis; os Samsung de 8 GB, em ~10 ms. Agora: (1) aparelho assim já começa em
+// 720p (fracoDeCara, sem guardar: um que dá conta nunca fica preso); (2) 3 amostras seguidas acima de
+// FRACO_JA_MS em 1080p passam já (6 s, e não 16); (3) o 720p ainda acima de FRACO_DEC_MS (Bruno 70–128 ms,
+// izaquel 57, nime 32) desce a 540p, onde esses mesmos ficavam em ~10 ms — guardado por FRACO_DIAS.
+const FRACO_540_CHAVE = 'jogar-aparelho-540';
+const FRACO_JA_MS = 40;
+const FRACO_JA_SEGUIDAS = 3;
+const aparelho = { ate: 0, ate540: 0, lentas: [], lentas720: [], recusas720: 0 };
+try {
+  aparelho.ate = Number(localStorage.getItem(FRACO_CHAVE)) || 0;
+  aparelho.ate540 = Number(localStorage.getItem(FRACO_540_CHAVE)) || 0;
+} catch { /* sem armazenamento */ }
+// celular Android de pouca memória ou com a placa de vídeo dos fracos (o mesmo nome que o relatório traz)
+function fracoDeCara() {
+  if (!isTouch || /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)) return null;
+  const mem = navigator.deviceMemory;
+  if (mem > 0 && mem <= 4) return { porque: `celular de ${mem} GB`, memoriaGb: mem };
+  let gpu = '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    gpu = String((ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER)) || '');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { /* sem WebGL */ }
+  if (/Mali-G(5\d|7[1-7])\b|Adreno\D*(5\d\d|6[01]\d)\b|PowerVR/i.test(gpu)) return { porque: `placa de vídeo ${gpu}`, gpu };
+  return null;
+}
+const deCara = aparelho.ate > Date.now() ? null : fracoDeCara();
+const so540 = () => aparelho.ate540 > Date.now();
+const so720 = () => !!deCara || so540() || aparelho.ate > Date.now();
+// o 720p vem do modo (MODO_720 é o "rapido"); só o 540p corta o tamanho de qualquer modo
+const alturaDoAparelho = () => (so540() ? 540 : 1080);
 const modoDoAparelho = (m) => (so720() ? MODO_720 : m);
 if (so720()) turboAuto.modos = [MODO_720];
+let deCaraAvisado = false;
+function avisarDeCara() {
+  if (deCaraAvisado || !deCara || so540()) return;
+  deCaraAvisado = true;
+  diagJogo.evento('aparelho: celular fraco — começa em 720p Turbo rápido', deCara);
+}
+function passarPara540(porque, dados = {}) {
+  aparelho.ate540 = Date.now() + FRACO_DIAS * 86_400_000;
+  try { localStorage.setItem(FRACO_540_CHAVE, String(aparelho.ate540)); } catch { /* sem armazenamento */ }
+  turboAuto.modos = [MODO_720];
+  diagJogo.evento('aparelho: o 720p ainda pesa aqui — 540p', { porque, ...dados });
+  if (!jogandoLa) return;
+  if (opcoesJogo.get('preset') === MODO_720 || !turboAuto.ligado) {
+    if (turboRecebe.ligado) ligarTurbo(); // o mesmo modo, só o tamanho pedido menor
+  } else {
+    aplicarPreset(MODO_720, `aparelho: ${porque}`);
+  }
+  if (turboAuto.ligado) {
+    turboAuto.comecarCom(MODO_720);
+    mostrarAuto();
+  }
+}
 function passarPara720(porque, dados = {}) {
   if (!so720()) {
     aparelho.ate = Date.now() + FRACO_DIAS * 86_400_000;
@@ -1541,6 +1595,7 @@ function passarPara720(porque, dados = {}) {
 function decodificadorRecusou() {
   const cfg = turboRecebe.ultimaFalha?.cfg || '';
   if (!/×(1080|1088)/.test(cfg)) {
+    if (/×(720|736)/.test(cfg) && !so540()) return passarPara540('o decodificador recusou o 720p', { cfg });
     if (++aparelho.recusas720 >= 2 && turboAuto.ativo) {
       turboAuto.parar();
       diagJogo.evento('aparelho: o decodificador recusou também o 720p — o automático para (vídeo normal)', { cfg });
@@ -1550,14 +1605,24 @@ function decodificadorRecusou() {
   passarPara720('o decodificador recusou o 1080p', { cfg });
 }
 // a cada amostra do turbo em 1080p: o decodificador dá conta?
+// lentas: [decMs, …] das últimas amostras num tamanho; muito lento em seguida, ou lento na maioria
+function pesaDemais(lentas, decMs) {
+  lentas.push(decMs);
+  if (lentas.length > FRACO_AMOSTRAS) lentas.shift();
+  const ja = lentas.length >= FRACO_JA_SEGUIDAS && lentas.slice(-FRACO_JA_SEGUIDAS).every((ms) => ms > FRACO_JA_MS);
+  if (!ja && (lentas.length < FRACO_AMOSTRAS || lentas.filter((ms) => ms > FRACO_DEC_MS).length < FRACO_LENTAS)) return false;
+  lentas.length = 0;
+  return true;
+}
 function vigiarDecodificador(resumo) {
   const t = resumo?.turbo;
-  if (so720() || !turboRecebe.ligado || document.hidden || !t || !(t.altura >= 1000) || t.decMs == null) return;
-  aparelho.lentas.push(t.decMs > FRACO_DEC_MS);
-  if (aparelho.lentas.length > FRACO_AMOSTRAS) aparelho.lentas.shift();
-  if (aparelho.lentas.length < FRACO_AMOSTRAS || aparelho.lentas.filter(Boolean).length < FRACO_LENTAS) return;
-  aparelho.lentas = [];
-  passarPara720(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 1080p`, { decMs: t.decMs, aceleracao: t.decAjuste || t.aceleracao || null });
+  if (!turboRecebe.ligado || document.hidden || !t || t.decMs == null) return;
+  const dados = { decMs: t.decMs, aceleracao: t.decAjuste || t.aceleracao || null };
+  if (t.altura >= 1000) {
+    if (!so720() && pesaDemais(aparelho.lentas, t.decMs)) passarPara720(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 1080p`, dados);
+  } else if (t.altura >= 700) {
+    if (!so540() && pesaDemais(aparelho.lentas720, t.decMs)) passarPara540(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 720p`, dados);
+  }
 }
 
 const turboVolta = new TurboVolta({
