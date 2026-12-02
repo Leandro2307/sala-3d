@@ -1183,5 +1183,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, marcar, desmarcar, pacote, cancelarPacote, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, pacote, cancelarPacote, novoTeste, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

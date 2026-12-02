@@ -690,6 +690,7 @@ function carregarSala(room) {
     room.entradaHash = s?.config?.entradaHash || null; // vem junto da config, mas não vai para ninguém
     room.gestorHash = s?.config?.gestorHash || null; // senha de gestor (alertas da equipe), idem
     room.catalogoPc = Array.isArray(s?.config?.catalogoPc) ? s.config.catalogoPc : []; // jogos do PC da casa (lan house), idem
+    room.lanWebhook = limparWebhook(s?.config?.lanWebhook); // webhook do teste grátis (só o dono vê), idem
     ajustarTelas(room); // cada departamento do escritório tem as suas telas
   }).catch((err) => {
     console.warn('[banco] lendo sala', room.id, err.code || err.message);
@@ -702,9 +703,61 @@ function carregarSala(room) {
   return room.carregando;
 }
 
+// O webhook do teste grátis (config do dono no modal da lan house): fica fora da config, que vai para todo mundo
+// na sala, porque o endereço costuma levar a chave da ferramenta que recebe. Guardado junto, como a senha de entrada.
+const limparWebhook = (v) => {
+  const t = String(v ?? '').trim();
+  return /^https?:\/\/[^\s]{4,490}$/i.test(t) ? t : '';
+};
+// o nome do Instagram que veio no link da campanha (?ig=… , origem-ig.js): texto curto, sem o {{nome}} não trocado
+const limparIg = (v) => {
+  const t = cleanText(v, 80).replace(/\s+/g, ' ').trim();
+  return t && !/[{}]/.test(t) ? t : null;
+};
+const SITE_URL = (process.env.SITE_URL || 'https://sala-3d.onrender.com').replace(/\/+$/, '');
+const igGuardado = new Map(); // conta -> ig já gravado no banco (não grava de novo a cada entrada)
+function guardarIg(user) {
+  if (!user?.conta || !user.ig || igGuardado.get(user.conta) === user.ig) return;
+  igGuardado.set(user.conta, user.ig);
+  banco.salvarInstagram(user.conta, user.ig).catch((err) => {
+    igGuardado.delete(user.conta);
+    console.warn('[lan] guardando o Instagram', err.code || err.message);
+  });
+}
+// o Instagram de uma conta: o da conexão dela, senão o guardado
+async function igDaConta(room, conta) {
+  const u = [...room.users.values()].find((x) => x.conta === conta && x.ig);
+  if (u) return u.ig;
+  if (igGuardado.has(conta)) return igGuardado.get(conta);
+  return (await banco.lerInstagrams([conta]).catch(() => ({})))[conta] || null;
+}
+// Avisa a ferramenta de mensagens (webhook do dono): o teste começou ou acabou. POST com JSON; falhou, só registra.
+async function webhookLan(room, dados) {
+  const url = room.lanWebhook;
+  if (!url) return { ok: false, erro: 'Sem webhook.' };
+  const corpo = { ...dados, sala: room.id, linkAluguel: `${SITE_URL}/lan?sala=${encodeURIComponent(room.id)}`, enviadoEm: new Date().toISOString() };
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(8000) });
+    console.log(`[lan] ${room.id}: webhook ${dados.evento} de ${dados.conta}${dados.instagram ? ` (ig ${dados.instagram})` : ''}: ${res.status}`);
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    console.warn(`[lan] ${room.id}: webhook ${dados.evento}`, err.name === 'TimeoutError' ? 'sem resposta em 8 s' : err.message);
+    return { ok: false, erro: err.name === 'TimeoutError' ? 'O endereço não respondeu em 8 s.' : err.message };
+  }
+}
+const dataHoraBr = (ms) => new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+async function webhookTesteLan(room, evento, conta, m, inicio, fim) {
+  if (!room.lanWebhook) return;
+  const instagram = await igDaConta(room, conta);
+  const jaPagou = evento === 'teste_acabou' ? await lan.jaPagou(conta).catch(() => null) : undefined;
+  // acabou o teste e ela já está jogando na hora alugada (pagou durante o teste)
+  const alugando = evento === 'teste_acabou' ? lan.MAQUINAS.some((x) => vezLan(room, x)?.conta === conta) : undefined;
+  await webhookLan(room, { evento, conta, instagram, maquina: m === 'ps5' ? 'PS5' : 'PC', inicio: new Date(inicio).toISOString(), fim: new Date(fim).toISOString(), inicioBr: dataHoraBr(inicio), fimBr: dataHoraBr(fim), minutos: Math.round((fim - inicio) / 60_000), jaPagou, alugando });
+}
+
 const salaPublica = (room) => ({ ...room.config, temDono: !!room.senhaHash, temSenha: !!room.entradaHash, temGestor: !!room.gestorHash });
 // a senha de entrada viaja dentro do JSON da config (sem mudar a tabela); a pública não a leva
-const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
+const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, lanWebhook: room.lanWebhook || undefined, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
 const idDaSala = (raw) => cleanText(raw, 40).toLowerCase().replace(/[^a-z0-9-_]/g, '') || 'principal';
 
 // Senha de entrada (opcional). Quem acerta recebe um "passe" — o HMAC da sala com a senha atual —
@@ -1031,13 +1084,19 @@ function comecarTesteLan(room, user, tela) {
   if (fila && !fila.includes(user.conta)) return;
   const fim = lan.comecarTeste(room.id, user.conta, user.marcas, testeMinDe(room) * 60_000);
   if (!fim) return;
-  (room.lanTesteMaq ??= {})[m] = { conta: user.conta, fim };
-  filaDe(room).comecouTeste(m, user.conta, fim);
+  const inicio = Date.now();
+  const conta = user.conta;
+  (room.lanTesteMaq ??= {})[m] = { conta, fim };
+  filaDe(room).comecouTeste(m, conta, fim);
   avisarLan(room, true);
-  // acabou: a sala fica sabendo e a fila anda já (o 1º é chamado sem esperar a volta de 5 s)
+  guardarIg(user);
+  webhookTesteLan(room, 'teste_comecou', conta, m, inicio, fim).catch(() => {});
+  // acabou: a sala fica sabendo e a fila anda já (o 1º é chamado sem esperar a volta de 5 s); o webhook avisa a
+  // ferramenta de mensagens (o dono manda a promoção para o Instagram de quem testou)
   setTimeout(() => {
     vigiarFilaLan(room);
     avisarLan(room, true);
+    webhookTesteLan(room, 'teste_acabou', conta, m, inicio, fim).catch(() => {});
   }, fim - Date.now() + 300).unref?.();
 }
 
@@ -1790,6 +1849,7 @@ function attachSockets(io) {
         // o teste grátis da lan house é um por conta, um por IP e um por aparelho (public/js/marca-aparelho.js): em
         // 2026-12-01 a mesma pessoa testou com duas contas no mesmo PC, trocando de IP pela VPN do Opera
         marcas: marcasDe(ipDe(), data?.marca),
+        ig: limparIg(data?.ig), // o nome do Instagram do link da campanha (origem-ig.js)
         p: [0, 0, -4], r: Math.PI, a: 0, s: 0,
       };
       user.moedas = saldoDe(user.name);
@@ -1822,6 +1882,7 @@ function attachSockets(io) {
       });
       socket.to(roomId).emit('user-joined', publicUser(user));
       if (user.conta) avisarLan(room);
+      guardarIg(user);
       comecarLiberadasDe(room, user.conta);
       verNovoLan();
       if (!user.oculto) avisarGestores(room, user, 'entrou', `${user.name} entrou no sistema`);
@@ -1854,6 +1915,7 @@ function attachSockets(io) {
         lobbyMudou();
       }
       avisarLan(room);
+      guardarIg(user);
       comecarLiberadasDe(room, conta);
       verNovoLan();
       r({ ok: true, conta, lan: estadoLan(room), nome: user.name });
@@ -2197,7 +2259,11 @@ function attachSockets(io) {
         const p = await lan.painel(room.id);
         if (!room) return r({ ok: false });
         const naSala = [...new Set([...room.users.values()].filter((u) => u.conta && !u.oculto && !u.tv).map((u) => u.conta))].sort();
-        r({ ok: true, ...p, naSala, testeMax: TESTE_MAX_MIN });
+        // o Instagram de quem testou (veio pelo link da campanha)
+        const igs = await banco.lerInstagrams(p.testes.map((t) => t.conta)).catch(() => ({}));
+        for (const u of room?.users.values() || []) if (u.conta && u.ig) igs[u.conta] = u.ig;
+        const testes = p.testes.map((t) => ({ ...t, instagram: igs[t.conta] || null }));
+        r({ ok: true, ...p, testes, naSala, testeMax: TESTE_MAX_MIN, webhook: room?.lanWebhook || '' });
       } catch (err) {
         console.warn('[lan] painel', err.message);
         r({ ok: false, erro: 'Não deu para carregar agora.' });
@@ -2226,6 +2292,29 @@ function attachSockets(io) {
       }
     });
     // dar outro teste grátis a uma conta (ela já usou o seu)
+    // o webhook do teste grátis (modal da lan house, Ajustes): guardar ({ url }, '' tira) ou mandar um de exemplo
+    socket.on('lan-webhook', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala muda o webhook.' });
+      const m = obj(msg);
+      if (m.testar) {
+        if (!room.lanWebhook) return r({ ok: false, erro: 'Salve um endereço primeiro.' });
+        const agora = Date.now();
+        return r(await webhookLan(room, { evento: 'teste_acabou', exemplo: true, conta: 'exemplo', instagram: 'Nome do Instagram', maquina: 'PS5', inicio: new Date(agora - 120_000).toISOString(), fim: new Date(agora).toISOString(), inicioBr: dataHoraBr(agora - 120_000), fimBr: dataHoraBr(agora), minutos: 2, jaPagou: false, alugando: false }));
+      }
+      const url = limparWebhook(m.url);
+      if (String(m.url ?? '').trim() && !url) return r({ ok: false, erro: 'Endereço inválido: comece com https://' });
+      const antes = room.lanWebhook;
+      room.lanWebhook = url;
+      try {
+        await guardarSala(room);
+      } catch (err) {
+        room.lanWebhook = antes;
+        console.warn('[banco] salvando o webhook', err.code || err.message);
+        return r({ ok: false, erro: 'Não deu para guardar agora. Tente de novo.' });
+      }
+      r({ ok: true, webhook: url });
+    });
     socket.on('lan-novo-teste', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala dá outro teste.' });

@@ -100,6 +100,11 @@ export class LanAdmin {
       if (e.target.name === 'conta') { e.preventDefault(); this.liberar(); }
       if (e.target.name === 'pac-conta') { e.preventDefault(); this.gerarPacote(); }
       if (e.target.name === 'teste-conta') { e.preventDefault(); this.acao('novo-teste', { conta: e.target.value }); }
+      if (e.target.name === 'webhook') { e.preventDefault(); this.acao('webhook-salvar', {}); }
+    });
+    // o que o dono escreveu no webhook e ainda não salvou não some quando o painel se redesenha
+    this.$('.lanadm-corpo').addEventListener('input', (e) => {
+      if (e.target.name === 'webhook') this.webhookRascunho = e.target.value;
     });
   }
 
@@ -655,6 +660,15 @@ export class LanAdmin {
         <div class="lanadm-chips centro">${TESTE_PRESETS.map((n) => `<button type="button" data-acao="teste-def" data-n="${n}" aria-pressed="${c.testeMin === n}">${n ? `${n} min` : 'Desligado'}</button>`).join('')}</div>
       </div>
       <div class="lanadm-bloco">
+        <h3>${icon('link', 16)} Aviso do teste grátis (webhook)</h3>
+        <small class="lanadm-dica">Quando o teste de alguém começa e acaba, o servidor manda um POST com JSON para este endereço (a sua ferramenta de mensagens, para mandar a promoção). Vai a conta, o nome do Instagram de quem veio pelo link com <b>&amp;ig={{nome}}</b>, a máquina, se já pagou e o link de aluguel.</small>
+        <div class="lanadm-linha">
+          <input name="webhook" type="url" maxlength="490" autocomplete="off" spellcheck="false" placeholder="https://…" value="${esc(this.webhookRascunho ?? p?.webhook ?? '')}">
+          <button type="button" class="secondary small" data-acao="webhook-salvar">Salvar</button>
+          <button type="button" class="ghost-btn small" data-acao="webhook-testar"${p?.webhook ? '' : ' disabled'}>Testar</button>
+        </div>
+      </div>
+      <div class="lanadm-bloco">
         <h3>${icon('moeda', 16)} Preços</h3>
         ${precos}
       </div>
@@ -681,7 +695,7 @@ export class LanAdmin {
     const agora = this.agoraDe();
     box.innerHTML = lista.length
       ? `<ul class="lanadm-lista">${lista.map((t) => `<li>
-          <span class="lanadm-nome"><b>${esc(t.conta)}</b> · ${t.correndo ? '<em>testando agora</em>' : `usou ${diaDe(t.fim) === diaDe(agora) ? 'hoje' : new Date(t.fim).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })} às ${hora(t.fim)}`}</span>
+          <span class="lanadm-nome"><b>${esc(t.conta)}</b>${t.instagram ? ` · <span title="Nome do Instagram (veio pelo link da campanha)">IG: ${esc(t.instagram)}</span>` : ''} · ${t.correndo ? '<em>testando agora</em>' : `usou ${diaDe(t.fim) === diaDe(agora) ? 'hoje' : new Date(t.fim).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })} às ${hora(t.fim)}`}</span>
           <button type="button" class="ghost-btn small" data-acao="novo-teste" data-conta="${esc(t.conta)}">Dar outro</button>
         </li>`).join('')}</ul>`
       : `<small class="lanadm-nada">${this.painel ? 'Ninguém usou ainda.' : 'Carregando…'}</small>`;
@@ -823,6 +837,14 @@ export class LanAdmin {
       } else if (a === 'cancelar') {
         const r = await this.emitir('lan-cancelar', { id: d.id });
         this.toast(r.ok ? `Tempo liberado para ${r.conta} no ${r.maquina} desfeito.` : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error');
+      } else if (a === 'webhook-salvar') {
+        const url = (this.$('[name="webhook"]')?.value || '').trim();
+        const r = await this.emitir('lan-webhook', { url });
+        if (r.ok) this.webhookRascunho = undefined;
+        this.toast(r.ok ? (url ? 'Webhook salvo: o aviso vai no começo e no fim de cada teste grátis.' : 'Webhook tirado.') : r.erro || 'Não deu agora.', r.ok ? 'success' : 'error');
+      } else if (a === 'webhook-testar') {
+        const r = await this.emitir('lan-webhook', { testar: true });
+        this.toast(r.ok ? `Exemplo enviado: o endereço respondeu ${r.status}.` : r.erro || (r.status ? `O endereço respondeu ${r.status}.` : 'Não deu agora.'), r.ok ? 'success' : 'error', 7000);
       } else if (a === 'novo-teste' || a === 'novo-teste-campo') {
         const conta = (a === 'novo-teste' ? d.conta : this.$('[name="teste-conta"]')?.value || '').trim().toLowerCase();
         if (!conta) return this.toast('Escreva o nome da conta.', 'warn');

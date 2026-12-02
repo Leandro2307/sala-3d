@@ -4,6 +4,7 @@ import { World, SPAWN } from './world.js';
 import { Avatar } from './avatars.js';
 import { PERSONAGENS } from './modelo.js';
 import { marcaAparelho } from './marca-aparelho.js';
+import { origemIg } from './origem-ig.js';
 import { EscolherPersonagem } from './escolher-personagem.js';
 import { CatalogoJogos } from './catalogo-jogos.js';
 import { PcJogos } from './pc-jogos.js';
@@ -1400,6 +1401,7 @@ function emitJoin() {
         status: settings.status,
         passe: state.passe,
         marca: marcaAparelho(), // o teste grátis é um por aparelho também (marca-aparelho.js)
+        ig: origemIg(), // o nome do Instagram do link da campanha (?ig=…)
         lan: tokenLan(),
         proto: 2, // recebe as posições em lote ('states'); aba antiga continua no 'state' de cada um
       }, (data) => {

@@ -106,6 +106,13 @@ const TABELAS = [
     criado  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (conta)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: o nome do Instagram de quem veio pelo link da campanha (?ig=… no link do botão da DM, origem-ig.js)
+  `CREATE TABLE IF NOT EXISTS sala3d_instagram (
+    conta   VARCHAR(20) NOT NULL,
+    ig      VARCHAR(80) NOT NULL,
+    criado  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (conta)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -118,6 +125,7 @@ const contasArq = arquivo('contas.json');
 const reservasArq = arquivo('reservas.json');
 const testesArq = arquivo('testes.json');
 const whatsArq = arquivo('whatsapp.json');
+const igArq = arquivo('instagram.json');
 let pool = null;
 
 async function iniciar() {
@@ -392,6 +400,23 @@ async function listarWhatsapp() {
   return linhas.map((l) => ({ ...l, criado: Number(l.criado) }));
 }
 
+// Instagram da campanha: guardar o nome que veio no link para a conta, e ler o de várias contas ({ conta: ig })
+async function salvarInstagram(conta, ig) {
+  if (!pool) {
+    igArq.mapa[conta] = { ig, criado: Date.now() };
+    igArq.salvar();
+    return;
+  }
+  await pool.query('INSERT INTO sala3d_instagram (conta, ig) VALUES (?, ?) ON DUPLICATE KEY UPDATE ig = VALUES(ig)', [conta, ig]);
+}
+async function lerInstagrams(contas) {
+  const lista = [...new Set(contas)].filter(Boolean);
+  if (!lista.length) return {};
+  if (!pool) return Object.fromEntries(lista.filter((c) => igArq.mapa[c]).map((c) => [c, igArq.mapa[c].ig]));
+  const [linhas] = await pool.query('SELECT conta, ig FROM sala3d_instagram WHERE conta IN (?)', [lista]);
+  return Object.fromEntries(linhas.map((l) => [l.conta, l.ig]));
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -401,10 +426,11 @@ async function encerrar() {
   reservasArq.agora();
   testesArq.agora();
   whatsArq.agora();
+  igArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, encerrar };
