@@ -213,7 +213,7 @@ export const LAYOUTS = {
     topo: [
       { r: '▲', pad: 12 }, { r: '▼', pad: 13 }, { r: '◀', pad: 14 }, { r: '▶', pad: 15 },
       { r: 'PS', pad: 16 }, // Create e Options saíram: travados como o PS (o dono aperta pelo painel)
-      { r: 'L3', pad: 10 }, { r: 'R3', pad: 11 },
+      { r: 'Correr', pad: 10 }, { r: 'R3', pad: 11 },
     ],
     areas: ['l2 tri r2', 'qua . bol', 'l1 xis r1'],
     linhas: 'ggg',
