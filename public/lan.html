@@ -505,13 +505,20 @@
     const horas = faixa(pac.dia === dados.hoje ? Math.max(c.abre, horaAgoraBr()) : c.abre, c.fecha - 1);
     if (!horas.includes(pac.hora)) pac.hora = horas.includes(20) ? 20 : horas[0] ?? c.abre;
     // desenha os seletores só quando muda o que eles mostram (o carregar roda a cada minuto)
-    const chave = [dias[0], dias.at(-1), horas.join(','), pac.dia, pac.hora, pac.horasDia, pac.dias, c.maxDias, c.maxHorasDia].join('|');
+    // combo de no mínimo c.minHoras (60 h, lanhouse.js PACOTE_MIN_HORAS): só as horas por dia que chegam lá nos dias que
+    // cabem e, para elas, só os dias que fecham o mínimo
+    const min = c.minHoras || 0;
+    const hMin = Math.max(1, Math.ceil(min / c.maxDias));
+    if (pac.horasDia < hMin) pac.horasDia = hMin;
+    const dMin = Math.max(1, Math.ceil(min / pac.horasDia));
+    if (pac.dias < dMin) pac.dias = Math.min(c.maxDias, dMin);
+    const chave = [dias[0], dias.at(-1), horas.join(','), pac.dia, pac.hora, pac.horasDia, pac.dias, c.maxDias, c.maxHorasDia, min].join('|');
     if (chave !== pacChave) {
       pacChave = chave;
       $('#pac-dia').innerHTML = opcoes(dias, pac.dia, (d) => (d === dados.hoje ? 'Hoje' : d === somaDias(dados.hoje, 1) ? 'Amanhã' : `${new Date(`${d}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'short', timeZone: 'UTC' }).replace('.', '')} ${dataBr(d).slice(0, 5)}`));
       $('#pac-hora').innerHTML = horas.length ? opcoes(horas, pac.hora, hh) : '<option>—</option>';
-      $('#pac-horas').innerHTML = opcoes(faixa(1, c.maxHorasDia), pac.horasDia, (n) => `${n} h`);
-      $('#pac-dias').innerHTML = opcoes(faixa(1, c.maxDias), pac.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`);
+      $('#pac-horas').innerHTML = opcoes(faixa(hMin, c.maxHorasDia), pac.horasDia, (n) => `${n} h`);
+      $('#pac-dias').innerHTML = opcoes(faixa(dMin, c.maxDias), pac.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`);
     }
     const p = dados.preco;
     const n = pac.horasDia * pac.dias;
@@ -530,8 +537,8 @@
   for (const [id, k] of [['#pac-dia', 'dia'], ['#pac-hora', 'hora'], ['#pac-horas', 'horasDia'], ['#pac-dias', 'dias']]) {
     $(id).addEventListener('change', (e) => {
       pac[k] = k === 'dia' ? e.target.value : Number(e.target.value);
-      // PS5 (GTA 6): mudou as horas por dia, os dias seguidos vão para o que fecha as ~60 h da história
-      if (k === 'horasDia' && maquina === 'ps5') pac.dias = Math.min(dados?.pacote?.maxDias || 31, Math.ceil(HORAS_GTA / pac.horasDia));
+      // mudou as horas por dia: os dias seguidos vão para o que fecha as ~60 h da história (o mínimo do combo)
+      if (k === 'horasDia') pac.dias = Math.min(dados?.pacote?.maxDias || 31, Math.ceil((maquina === 'ps5' ? HORAS_GTA : dados?.pacote?.minHoras || 1) / pac.horasDia));
       desenharPacote();
     });
   }

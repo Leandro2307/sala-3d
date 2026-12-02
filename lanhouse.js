@@ -50,6 +50,9 @@ const PACOTE_DESCONTO = 0.2;
 const PACOTE_ESPERA = 24 * HORA - 5 * 60_000;
 const PACOTE_MAX_DIAS = 31;
 const PACOTE_MAX_HORAS_DIA = 12;
+// combo que a própria pessoa monta: no mínimo isso de horas (o que leva para zerar o GTA 6). Menos que isso virava a
+// hora avulsa com desconto (1 h por R$ 8,00 em vez de R$ 10,00). O dono, no modal, monta de qualquer tamanho.
+const PACOTE_MIN_HORAS = 60;
 const JOGO_PS5 = 'GTA 6'; // o PS5 da casa é o do GTA 6 (pedido de 2026-12-01): o combo dele leva o nome do jogo
 
 // o nome é o da pessoa (com acento e espaço); a conta é ele em minúsculas, então "Ana" e "ana" são a mesma
@@ -523,7 +526,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const jogarAgora = lim.max ? { inicio: inicioAgora(agora), max: lim.max, livreAte: lim.livreAte, dia24: lim.dia24, preco: pAgora && { valor: pAgora.valor, moeda: pAgora.moeda }, promo } : null;
       // testou e nunca pagou: a página oferece deixar o WhatsApp para avisos de promoção (lan.html)
       const pedirWhats = !!conta && testes.has(`${sala}|c:${conta}`) && !(await jaPagou(conta, agora));
-      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pacote: { desconto: PACOTE_DESCONTO, maxDias: PACOTE_MAX_DIAS, maxHorasDia: PACOTE_MAX_HORAS_DIA, abre: cfg.abre, fecha: cfg.fecha }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
+      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pacote: { desconto: PACOTE_DESCONTO, maxDias: PACOTE_MAX_DIAS, maxHorasDia: PACOTE_MAX_HORAS_DIA, minHoras: PACOTE_MIN_HORAS, abre: cfg.abre, fecha: cfg.fecha }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
     });
 
     // os jogos do PC da casa, para escolher ao alugar o PC
@@ -995,6 +998,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     const slots = [];
     for (let i = 0; i < d; i++) for (let j = 0; j < n; j++) slots.push(inicio + i * 86400_000 + j * HORA);
     if (cliente) {
+      if (slots.length < PACOTE_MIN_HORAS) return { ok: false, erro: `O combo é de no mínimo ${PACOTE_MIN_HORAS} horas (${n} h por dia × ${d} dia${d > 1 ? 's' : ''} = ${slots.length} h). Para menos, alugue as horas avulsas.` };
       const fora = slots.find((s) => horaDe(s) < cfg.abre || horaDe(s) >= cfg.fecha);
       if (fora !== undefined) return { ok: false, erro: `A sala aluga das ${cfg.abre}h às ${cfg.fecha}h: ${n} hora${n > 1 ? 's' : ''} a partir das ${h}h passa do horário.` };
       if (slots.includes(Math.floor(agora / HORA) * HORA)) {

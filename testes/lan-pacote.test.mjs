@@ -203,7 +203,7 @@ test('a própria pessoa monta o pacote na página de aluguel: só no horário da
   const { token } = await post('/lan/conta', { nome: 'Rodrigo', senha: 'senha123' });
   assert.ok(token);
   const h = await post('/lan/horarios', { sala: 's', maquina: 'ps5', token });
-  assert.deepEqual(h.pacote, { desconto: 0.2, maxDias: 31, maxHorasDia: 12, abre: 8, fecha: 24 });
+  assert.deepEqual(h.pacote, { desconto: 0.2, maxDias: 31, maxHorasDia: 12, minHoras: 60, abre: 8, fecha: 24 });
 
   const pedido = { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 20, horasDia: 3, dias: 20, dublagem: false };
   const r = await post('/lan/pacote', pedido);
@@ -225,6 +225,13 @@ test('a própria pessoa monta o pacote na página de aluguel: só no horário da
   assert.equal(tarde.ok, false);
   assert.match(tarde.erro, /aluga das 8h às 24h/);
   assert.equal((await post('/lan/pacote', { ...pedido, token: 'x' })).erro, 'login');
+  // menos de 60 h era a hora avulsa com desconto (1 h por R$ 8,00): recusa
+  for (const [horasDia, dias] of [[1, 1], [3, 19], [12, 4]]) {
+    const pouco = await post('/lan/pacote', { ...pedido, horasDia, dias });
+    assert.equal(pouco.ok, false);
+    assert.match(pouco.erro, /no mínimo 60 horas/);
+  }
+  assert.equal(pedidos.length, 2);
   // PC: precisa escolher o jogo
   assert.match((await post('/lan/pacote', { ...pedido, maquina: 'pc' })).erro, /Escolha o jogo/);
 });
@@ -232,10 +239,10 @@ test('a própria pessoa monta o pacote na página de aluguel: só no horário da
 test('pacote do cliente que começa agora respeita a fila e não pega hora de outra pessoa', async (t) => {
   const { lan, post } = await montar(t, { fila: 'ana' });
   const { token } = await post('/lan/conta', { nome: 'rodrigo', senha: 'senha123' });
-  const agora = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-01', hora: 12, horasDia: 2, dias: 3 });
+  const agora = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-01', hora: 12, horasDia: 2, dias: 30 });
   assert.match(agora.erro, /ana é o 1º da fila/);
   assert.equal((await lan.marcar({ sala: 's', maquina: 'ps5', conta: 'ana', dia: '2026-12-03', hora: 15, horas: 1 })).ok, true);
-  const choque = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 14, horasDia: 2, dias: 3 });
+  const choque = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 14, horasDia: 2, dias: 30 });
   assert.match(choque.erro, /As 15h do dia 03\/12 já estão reservadas/);
   assert.doesNotMatch(choque.erro, /ana/); // não mostra de quem é
 });
