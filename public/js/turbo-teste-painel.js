@@ -196,7 +196,7 @@ export class PainelTeste {
     a.setAttribute('aria-labelledby', 'tc-alerta-titulo');
     a.innerHTML = `<div class="tc-perigo" aria-hidden="true">!</div><div>
 <b id="tc-alerta-titulo">Tem certeza que quer pular o teste?</b>
-<p>Ele é o que faz o jogo funcionar bem na <strong>sua</strong> internet. Leva menos de 1 minuto e só precisa rodar uma vez por dia.</p>
+<p>Ele é o que faz o jogo funcionar bem na <strong>sua</strong> internet. Leva uns 5 segundos e só precisa rodar uma vez por dia.</p>
 <ul><li>Sem ele, a imagem começa no máximo e pode <strong>travar, atrasar ou ficar parada</strong> nos primeiros 30 segundos.</li>
 <li>No celular, no 4G ou no Wi-Fi fraco a diferença é ainda maior.</li>
 <li>Ele também escolhe o caminho mais rápido até o PC do jogo.</li></ul>

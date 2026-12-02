@@ -148,8 +148,9 @@ export function resumirJogo({ quadros, enviados, ms, travou = 0 }) {
 
 // O plano do teste: um gerador que pede um degrau ({ kbps, ms, confirma }) e recebe o resumo dele. Devolve
 // { tetoKbps, livre, confirma }: livre, passou até o fim (o alvo) sem nenhum limite aparecer.
-export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false } = {}) {
-  const topo = longe ? TOPO_LONGE : Math.min(ALVO_MAX, Math.max(ALVO_MIN, Number(ps5Kbps) || 16_000));
+// topoKbps: o máximo que interessa medir (celular fraco no 720p, dados móveis): a rampa para nele e o teste acaba antes
+export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false, topoKbps = null } = {}) {
+  const topo = Math.min(topoKbps > 0 ? topoKbps : Infinity, longe ? TOPO_LONGE : Math.min(ALVO_MAX, Math.max(ALVO_MIN, Number(ps5Kbps) || 16_000)));
   const rampa = [...RAMPA.filter((k) => k < topo), topo];
   let bom = 0;
   let ruim = null;
@@ -197,6 +198,30 @@ export function* planoDaBanda({ ps5Kbps = null, longe = false, oscila = false } 
   // a banda desce sozinha se precisar; o teto baixo era o que não subia mais
   if (piorou) return { tetoKbps: Math.max(alvo, Math.round(limpo.kbps * PIOROU_FRACAO)), livre: false, confirma, piorou, limpo };
   return { tetoKbps: alvo, livre: false, confirma };
+}
+
+// O teste curto (pedido de 2026-12-01: "no máximo 5 segundos"): em vez da rampa (3, 6, 9… Mbps, 1,5 s cada) e da
+// confirmação de 6–8 s, uma rajada só de CURTO_MS com quadros como os do jogo, já no topo que interessa. Passou: o
+// caminho leva o topo. Não passou: o teto fica abaixo do que chegou (o caminho cheio entrega perto do que leva) e do
+// topo × QUEDA (só tremeu). quebrado: quase nada chegou — aí vale olhar o TURN. O resto o automático acerta no jogo.
+export const CURTO_MS = 2500;
+const CURTO_AQUECE_MS = 600;
+const CURTO_QUEBRADO_KBPS = 1500; // chegou menos que isto (ou cortou): o direto não serve, mede o TURN
+export function* planoCurto({ ps5Kbps = null, longe = false, topoKbps = null } = {}) {
+  const topo = Math.min(topoKbps > 0 ? topoKbps : Infinity, longe ? TOPO_LONGE : Math.min(ALVO_MAX, Math.max(ALVO_MIN, Number(ps5Kbps) || 16_000)));
+  // o canal acelerando: nos relatórios de 27/11–01/12 o 1º degrau de 3 Mbps falhou por "fila" e o 2º, igual, passou
+  // (cucafado1, xKegetaKag, Jeff, edilianafa). O aquecimento não conta.
+  yield { kbps: Math.round(topo / 2), ms: CURTO_AQUECE_MS, aquece: true };
+  const r = yield { kbps: topo, ms: CURTO_MS, confirma: true, jogo: true };
+  if (r.ok) return { tetoKbps: topo, livre: true, confirma: r, curto: true };
+  const chegou = r.chegouKbps || 0;
+  return {
+    tetoKbps: Math.max(800, Math.round(Math.min(topo * QUEDA, chegou * 0.85))),
+    livre: false,
+    confirma: r,
+    curto: true,
+    quebrado: !!r.corte || chegou < Math.min(CURTO_QUEBRADO_KBPS, topo * 0.3),
+  };
 }
 
 // a confirmação não passou por perder pacotes ou cortar (e não só por oscilar)
@@ -598,7 +623,8 @@ export class TesteJoga {
   // Devolve { ...escolher(), banda, degraus, ... } ou { erro }. Nunca lança.
   // tudo: mede o TURN mesmo com o direto bom
   // toque: celular; oscila mais e a imagem começa mais leve
-  async rodar(key, { codecs, padrao, rapido, tudo = false, toque = false }) {
+  // curto: o teste de ~4 s (planoCurto): sem a rampa, sem comparar os codecs (H.264) e o TURN só com o direto quebrado
+  async rodar(key, { codecs, padrao, rapido, tudo = false, toque = false, topoKbps = null, curto = false }) {
     this.pular('outro teste');
     const dono = String(key).split('~')[0];
     // a conexão com quem compartilha ainda se acertando (entrou agora, foi refeita): tenta de novo logo depois
@@ -646,7 +672,7 @@ export class TesteJoga {
       t.ps5 = ola.ps5;
       t.pingar = setInterval(() => this.ping(t), 150);
       this.onProgresso?.({ etapa: 'resposta', texto: 'Medindo o tempo de resposta…' });
-      await com(esperar(1000));
+      await com(esperar(curto ? 500 : 1000));
       const rtt0 = r1(pct(t.rtts, 0.5));
       const rede0 = await com(Promise.resolve(this.caminho?.(dono)).catch(() => null));
 
@@ -655,7 +681,7 @@ export class TesteJoga {
       const nomeDireto = noTurn ? 'pelo servidor (TURN)' : 'direto';
       if (noTurn) t.rota = 'turn';
       const direto = { rttMs: null, banda: null };
-      direto.banda = await this.subir(t, com, { ps5Kbps: ola.ps5?.kbps ?? null, longe: rtt0 > RTT_LONGE, oscila: toque || noTurn, nome: nomeDireto, etapa: noTurn ? 'turn' : 'direto', degraus: tab.degraus, extra: async () => {
+      direto.banda = await this.subir(t, com, { curto, topoKbps, ps5Kbps: ola.ps5?.kbps ?? null, longe: rtt0 > RTT_LONGE, oscila: toque || noTurn, nome: nomeDireto, etapa: noTurn ? 'turn' : 'direto', degraus: tab.degraus, extra: async () => {
         const rede = await com(Promise.resolve(this.caminho?.(dono)).catch(() => null));
         return { iceRttMs: rede?.rttMs ?? null, familia: rede?.familia ?? null, par: rede?.par ?? null };
       } });
@@ -665,7 +691,7 @@ export class TesteJoga {
       // o TURN: outra conexão, com o mesmo teste
       let turn = null;
       tab.turn = null;
-      const medirTurn = !noTurn && this.sonda && (tudo || direto.rttMs > RTT_DIRETO_BOM || (!direto.banda.livre && direto.banda.tetoKbps < 10_000));
+      const medirTurn = !noTurn && this.sonda && (curto ? !!direto.banda.quebrado : tudo || direto.rttMs > RTT_DIRETO_BOM || (!direto.banda.livre && direto.banda.tetoKbps < 10_000));
       if (medirTurn) {
         this.onProgresso?.({ etapa: 'turn', texto: 'Abrindo o caminho pelo servidor (TURN)…' });
         tab.turn = { erro: null, degraus: [] };
@@ -676,10 +702,10 @@ export class TesteJoga {
           tab.turn.erro = String(err?.message || err).slice(0, 100);
         }
         if (tt) {
-          await com(esperar(700));
+          await com(esperar(curto ? 400 : 700));
           turn = { rttMs: r1(pct(tt.rtts, 0.5)), banda: null };
           tab.turn.rttInicioMs = turn.rttMs;
-          turn.banda = await this.subir(tt, com, { ps5Kbps: ola.ps5?.kbps ?? null, longe: turn.rttMs > RTT_LONGE, oscila: true, nome: 'pelo servidor (TURN)', etapa: 'turn', degraus: tab.turn.degraus });
+          turn.banda = await this.subir(tt, com, { curto, topoKbps, ps5Kbps: ola.ps5?.kbps ?? null, longe: turn.rttMs > RTT_LONGE, oscila: true, nome: 'pelo servidor (TURN)', etapa: 'turn', degraus: tab.turn.degraus });
           turn.rttMs = r1(pct(tt.rtts.slice(-12), 0.5));
           Object.assign(tab.turn, { rttMs: turn.rttMs, tetoKbps: turn.banda.tetoKbps, livre: turn.banda.livre, tremidoMs: turn.banda.confirma?.jogo?.tremidoMs ?? turn.banda.confirma?.tremidoMs ?? null, jogo: turn.banda.confirma?.jogo ?? null });
         }
@@ -695,9 +721,10 @@ export class TesteJoga {
       const kbpsCodec = Math.min(CODEC_KBPS_MAX, Math.max(1500, Math.round(banda.tetoKbps * 0.8)));
       const res = {};
       // a placa dos dois lados acordando: no notebook (Intel UHD) o primeiro codec medido deu 9,8 ms, e no jogo 0,9
-      if (codecs.h264?.length) await com(this.medirCodec(t, ++n, codecs.h264, kbpsCodec, AQUECE_MS));
+      if (codecs.h264?.length && !curto) await com(this.medirCodec(t, ++n, codecs.h264, kbpsCodec, AQUECE_MS));
       this.onProgresso?.({ etapa: 'imagem', texto: 'Preparando a imagem do jogo…' });
-      for (const [nome, lista] of [['h264', codecs.h264], ['h265', codecs.h265]]) {
+      // curto: o H.264, sem medir (o turbo troca sozinho de decodificador se precisar)
+      for (const [nome, lista] of curto ? [] : [['h264', codecs.h264], ['h265', codecs.h265]]) {
         if (!lista?.length) { res[nome] = { erro: 'este aparelho não decodifica' }; continue; }
         this.onProgresso?.({ etapa: 'imagem', texto: `Comparando a imagem em ${nome === 'h264' ? 'H.264' : 'H.265'}…` });
         res[nome] = await com(this.medirCodec(t, ++n, lista, kbpsCodec));
@@ -733,6 +760,7 @@ export class TesteJoga {
         degraus: tab.degraus,
         caminhos: tab.caminhos,
         duracaoMs: Math.round(performance.now() - inicio),
+        curto,
       };
       this.onEvento?.('teste da conexão', r);
       const { degraus, caminhos, turn: tr, ...curto } = r;
@@ -780,8 +808,8 @@ export class TesteJoga {
   }
 
   // a banda de um caminho: o plano inteiro (planoDaBanda)
-  async subir(t, com, { ps5Kbps, longe, oscila = false, nome, etapa, degraus, extra = null }) {
-    const plano = planoDaBanda({ ps5Kbps, longe, oscila });
+  async subir(t, com, { curto = false, topoKbps = null, ps5Kbps, longe, oscila = false, nome, etapa, degraus, extra = null }) {
+    const plano = curto ? planoCurto({ ps5Kbps, longe, topoKbps }) : planoDaBanda({ ps5Kbps, longe, oscila, topoKbps });
     let p = plano.next();
     while (!p.done) {
       const d = p.value;
@@ -789,11 +817,11 @@ export class TesteJoga {
       this.onProgresso?.({ etapa, texto: `${nome[0].toUpperCase()}${nome.slice(1)}: ${d.confirma ? 'simulando o jogo a' : 'testando'} ${fmt(d.kbps)}…` });
       t.medindo = true;
       const r = await com(this.medir(t, t.n, d)).finally(() => { t.medindo = false; });
-      Object.assign(r, extra ? await extra() : {}, d.confirma ? { confirma: true } : {});
+      Object.assign(r, extra ? await extra() : {}, d.confirma ? { confirma: true } : {}, d.aquece ? { aquece: true } : {});
       degraus.push(r);
       p = plano.next(r);
       // o caminho que cortou leva ~1 s para voltar: o próximo degrau não paga por este
-      if (!p.done && !r.ok) await com(esperar(p.value.pausaMs ?? RECUPERA_MS));
+      if (!p.done && !r.ok && !d.aquece) await com(esperar(p.value.pausaMs ?? RECUPERA_MS));
     }
     return p.value;
   }
@@ -1021,7 +1049,7 @@ export async function codecsDaqui(listaH264, listaH265) {
 // e o turbo começou em 1080p a 2,5–5,6 Mbps: 20–30 s de imagem parada e perdida até a banda descer sozinha.
 // Devolve o teto (kbps) ou null (nada medido, ou tudo que se mediu passou).
 export function tetoDoParcial(degraus) {
-  const ruins = (degraus || []).filter((d) => d && !d.ok && Number(d.chegouKbps) > 0);
+  const ruins = (degraus || []).filter((d) => d && !d.ok && !d.aquece && Number(d.chegouKbps) > 0);
   if (!ruins.length) return null;
   return Math.max(500, Math.round(Math.min(...ruins.map((d) => d.chegouKbps)) * 0.8));
 }
@@ -1035,9 +1063,11 @@ const ENXUTO = ['tratar', 'tetoKbps', 'livre', 'codec', 'modo', 'rota', 'trocarR
 
 export class MemoriaTeste {
   // guarda: o localStorage (null em testes ou sem armazenamento: só na memória da página)
-  constructor(agora = () => Date.now(), guarda = typeof localStorage !== 'undefined' ? localStorage : null) {
+  // tipoRede: 'wifi', 'cellular' ou null (navigator.connection.type; o iPhone não diz)
+  constructor(agora = () => Date.now(), guarda = typeof localStorage !== 'undefined' ? localStorage : null, tipoRede = () => (typeof navigator !== 'undefined' && navigator.connection?.type) || null) {
     this.agora = agora;
     this.guarda = guarda;
+    this.tipoRede = tipoRede;
     this.m = new Map();
     this.parciais = new Map(); // dono -> { kbps, em }: o teto de um teste pulado (tetoDoParcial)
     try { for (const [k, v] of Object.entries(JSON.parse(guarda?.getItem(CHAVE_MEMORIA) || '{}'))) if (dia(v.em) === dia(agora())) this.m.set(k, v); } catch { /* sem armazenamento */ }
@@ -1050,7 +1080,14 @@ export class MemoriaTeste {
   // ida e volta diferente (o turbo automático se acerta no jogo); pulado hoje, não roda de novo sozinho.
   doDia(dono) {
     const v = this.m.get(dono);
-    return v && dia(v.em) === dia(this.agora()) ? v.r : null;
+    return v && dia(v.em) === dia(this.agora()) && !this.outraRede(v) ? v.r : null;
+  }
+
+  // O teste de hoje foi em outra rede do aparelho (2026-12-01: medido nos dados móveis e depois no Wi-Fi, ou o
+  // contrário): não vale, mede de novo. Sem saber uma das duas, vale.
+  outraRede(v) {
+    const agora = this.tipoRede?.() || null;
+    return !!(v.tipo && agora && v.tipo !== agora);
   }
 
   marcarPulado(dono) {
@@ -1093,7 +1130,7 @@ export class MemoriaTeste {
 
   guardar(dono, r, rede) {
     if (!dono) return;
-    this.m.set(dono, { r: Object.fromEntries(ENXUTO.filter((k) => k in r).map((k) => [k, r[k]])), em: this.agora(), familia: rede?.familia ?? null, rttMs: rede?.rttMs ?? null });
+    this.m.set(dono, { r: Object.fromEntries(ENXUTO.filter((k) => k in r).map((k) => [k, r[k]])), em: this.agora(), familia: rede?.familia ?? null, rttMs: rede?.rttMs ?? null, tipo: this.tipoRede?.() || null });
     this.gravar();
   }
 
@@ -1104,6 +1141,7 @@ export class MemoriaTeste {
     const v = this.m.get(dono);
     if (!v) return null;
     if (dia(v.em) !== dia(this.agora())) this.porque = 'é de outro dia';
+    else if (this.outraRede(v)) this.porque = `a rede do aparelho mudou (${v.tipo} → ${this.tipoRede()})`;
     else if (rede?.rttMs != null && v.rttMs != null && Math.abs(rede.rttMs - v.rttMs) > Math.max(25, v.rttMs * 0.6)) this.porque = `a ida e volta mudou de ${v.rttMs} para ${rede.rttMs} ms`;
     else if (rede?.familia && v.familia && rede.familia !== v.familia && Math.abs((rede.rttMs ?? 0) - (v.rttMs ?? 0)) > 10) this.porque = `o caminho mudou de ${v.familia} para ${rede.familia}`;
     return this.porque ? null : v.r;

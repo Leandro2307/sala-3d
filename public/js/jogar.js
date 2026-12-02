@@ -45,6 +45,7 @@ import { AvisosBotoes } from './avisos-botoes-tela.js';
 import { Ps5Touchpad, temTouchpadHid } from './ps5-touchpad.js';
 import { AvisoDoSite } from './aviso-site.js';
 import { isTouch } from './touch.js';
+import { AvisoDadosMoveis, nosDadosMoveis, tipoDeRede } from './aviso-dados-moveis.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1470,8 +1471,10 @@ function ligarTurbo() {
   turboRecebe.realce = comRealce();
   turboRecebe.tratamento = comTratamento();
   avisarDeCara();
+  turboLigouEm = performance.now();
+  aparelho.lentas720.length = 0; // as da placa segurando, do turbo de antes, não contam (vigiarDecodificador)
   turboRecebe.ligar(jogandoLa.key, jogandoLa.video, Math.min(opcoesJogo.get('rapido') ? 720 : 1080, alturaDoAparelho()));
-  diagJogo.evento('modo turbo ligado', { nitidez: turboRecebe.realce, tratamento: turboRecebe.tratamento, liso: opcoesJogo.get('turboLiso'), vidaMs: turboRecebe.vidaMs, h265: turboRecebe.h265, lisoPct: turboRecebe.lisoPct, lisoMaxMs: turboRecebe.lisoMax, menosFila: !SINCRONIA, canal: CANAL_CONFIAVEL ? 'confiável' : 'com prazo' });
+  diagJogo.evento('modo turbo ligado', { nitidez: turboRecebe.realce, tratamento: turboRecebe.tratamento, liso: opcoesJogo.get('turboLiso'), vidaMs: turboRecebe.vidaMs, h265: turboRecebe.h265, lisoPct: turboRecebe.lisoPct, lisoMaxMs: turboRecebe.lisoMax, menosFila: !SINCRONIA, canal: CANAL_CONFIAVEL ? 'confiável' : 'com prazo', processador: turboRecebe.processadorDeCara });
 }
 let aplicandoPreset = false;
 function aplicarPreset(n, porque = 'escolhido') {
@@ -1501,6 +1504,20 @@ const nomeDoModo = (id) => MODOS.find((p) => p.id === id)?.nome || 'modo atual';
 function mostrarAuto() {
   Object.assign(autoMostra, { ligado: turboAuto.ligado, texto: turboAuto.fase === 'fixo' ? `agora: ${nomeDoModo(turboAuto.escolhido)}` : turboAuto.fase ? 'medindo a sua conexão…' : 'escolhe o melhor para você' });
   marcarPresets(document);
+}
+// Celular fraco (so720): os modos em 1080p ficam apagados e o 720p Turbo rápido com "melhor aqui". Relatórios
+// de 2026-12-01: o Lucas (Mali-G57) passou sozinho para o 1080p em vídeo normal e o atraso foi de ~120 para
+// 150–295 ms; o sbsjsj escolheu o 1080p Turbo rápido e as travadas foram de 24 para 57 por minuto.
+function marcarPesados() {
+  const fraco = isTouch && so720();
+  document.querySelectorAll('.jogo-presets [data-preset]').forEach((el) => {
+    const p = MODOS.find((x) => String(x.id) === el.dataset.preset);
+    el.classList.toggle('pesado', fraco && !!p && !p.opcoes.rapido);
+    const leve = fraco && p?.id === MODO_720;
+    const em = el.querySelector('em.jp-leve');
+    if (leve && !em) el.insertAdjacentHTML('beforeend', '<em class="jp-leve">melhor aqui</em>');
+    else if (!leve) em?.remove();
+  });
 }
 const turboAuto = new TurboAuto({
   modos: ORDEM_AUTO.jogar,
@@ -1590,6 +1607,7 @@ function passarPara540(porque, dados = {}) {
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 720p ainda pesa aqui — 540p', { porque, ...dados });
   mandarAparelho();
+  marcarPesados();
   if (!jogandoLa) return;
   if (opcoesJogo.get('preset') === MODO_720 || !turboAuto.ligado) {
     if (turboRecebe.ligado) ligarTurbo(); // o mesmo modo, só o tamanho pedido menor
@@ -1609,6 +1627,7 @@ function passarPara720(porque, dados = {}) {
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 1080p pesa demais aqui — 720p Turbo rápido', { porque, ...dados });
   mandarAparelho();
+  marcarPesados();
   if (!jogandoLa || !turboAuto.ligado) return;
   if (opcoesJogo.get('preset') !== MODO_720) aplicarPreset(MODO_720, `aparelho: ${porque}`);
   turboAuto.comecarCom(MODO_720);
@@ -1636,14 +1655,50 @@ function pesaDemais(lentas, decMs) {
   lentas.length = 0;
   return true;
 }
+// Relatórios de 2026-12-01 à noite (depois do 29b42fc, 31 vezes que o turbo ligou em Android fraco): a placa
+// (Mali-G52/G57) segurava 4–18 quadros e o tempo "decodificando" subia a 50–140 ms; o turbo só passava para o
+// processador depois de 1–180 s (mediana 9 s), e a cada religada (outro modo, 540p, volta do turbo) começava
+// na placa de novo. No processador esses mesmos decodificam o 720p em 8–20 ms. Então: o processador deu conta
+// aqui (PROC_AMOSTRAS amostras em até PROC_BOM_MS) → fica guardado por FRACO_DIAS e o turbo já começa nele
+// (turbo.js processadorDeCara); lento nele também (PowerVR: 57–84 ms) → esquece, e a placa volta a ser a 1ª.
+// E as amostras do 720p só contam para o 540p no processador ou depois de DEC_GRACA_MS: o arthurfernado foi
+// para o 540p aos 9 s, com a placa ainda segurando (52,9 ms), e ficou nele por 3 dias.
+const PROC_CHAVE = 'jogar-dec-processador';
+const PROC_BOM_MS = 22;
+const PROC_RUIM_MS = 30;
+const PROC_AMOSTRAS = 5;
+const DEC_GRACA_MS = 30_000;
+const ANDROID = /Android/i.test(navigator.userAgent);
+const proc = { amostras: [], visto: false };
+try { turboRecebe.processadorDeCara = ANDROID && Number(localStorage.getItem(PROC_CHAVE)) > Date.now(); } catch { /* sem armazenamento */ }
+let turboLigouEm = 0;
+function vigiarProcessador(t) {
+  if (!ANDROID || t.decAjuste !== 'processador' || t.altura >= 1000) return;
+  proc.amostras.push(t.decMs);
+  if (proc.amostras.length < PROC_AMOSTRAS) return;
+  const m = proc.amostras.splice(0).sort((a, b) => a - b)[PROC_AMOSTRAS >> 1];
+  if (m <= PROC_BOM_MS && !proc.visto) {
+    proc.visto = true;
+    try { localStorage.setItem(PROC_CHAVE, String(Date.now() + FRACO_DIAS * 86_400_000)); } catch { /* sem armazenamento */ }
+    if (!turboRecebe.processadorDeCara) diagJogo.evento('aparelho: o processador dá conta — o turbo já começa nele', { decMs: m, altura: t.altura });
+    turboRecebe.processadorDeCara = true;
+  } else if (m > PROC_RUIM_MS && turboRecebe.processadorDeCara) {
+    proc.visto = true;
+    try { localStorage.removeItem(PROC_CHAVE); } catch { /* sem armazenamento */ }
+    turboRecebe.processadorDeCara = false;
+    diagJogo.evento('aparelho: o processador também é lento — o turbo volta a começar na placa', { decMs: m, altura: t.altura });
+  }
+}
 function vigiarDecodificador(resumo) {
   const t = resumo?.turbo;
   if (!turboRecebe.ligado || document.hidden || !t || t.decMs == null) return;
+  vigiarProcessador(t);
   const dados = { decMs: t.decMs, aceleracao: t.decAjuste || t.aceleracao || null };
   if (t.altura >= 1000) {
     if (!so720() && pesaDemais(aparelho.lentas, t.decMs)) passarPara720(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 1080p`, dados);
   } else if (t.altura >= 700) {
-    if (!so540() && pesaDemais(aparelho.lentas720, t.decMs)) passarPara540(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 720p`, dados);
+    const conta = t.decAjuste === 'processador' || performance.now() - turboLigouEm > DEC_GRACA_MS;
+    if (conta && !so540() && pesaDemais(aparelho.lentas720, t.decMs)) passarPara540(`o decodificador leva mais de ${FRACO_DEC_MS} ms por quadro em 720p`, dados);
   }
 }
 
@@ -1734,6 +1789,20 @@ function painelSeTestando() {
   if (diagAgora.etapa) painelTeste.progresso({ etapa: diagAgora.etapa, texto: diagAgora.texto });
 }
 
+// ---------------------------------------------------------------- dados móveis (aviso-dados-moveis.js)
+// Pedido de 2026-12-01: nos dados móveis (4G/5G) o aviso vermelho aparece antes do diagnóstico; a pessoa troca para
+// o Wi-Fi ou segue sem garantia. No jogo, sair do Wi-Fi mostra uma faixa.
+const avisoRede = new AvisoDadosMoveis({ onEvento: (texto, dados) => diagJogo.evento(texto, dados), noJogo: () => !!controle.jogo });
+// O teste mede a banda até onde ela interessa (2026-12-01: 20–30 s num caminho bom, 50–80 s num ruim, a maior
+// parte subindo a 16–26 Mbps): o celular fraco joga em 720p (até 8 Mbps lá) e nos dados móveis não vale gastar a
+// franquia; o celular bom não precisa de mais que 12 Mbps na tela pequena.
+const TOPO_720 = 8000;
+const TOPO_CELULAR = 12_000;
+// O teste curto (~4 s, turbo-teste.js planoCurto): pedido de 2026-12-01, "no máximo 5 segundos". O "Testar a conexão"
+// das Opções continua com o completo (rampa, confirmação, codecs e TURN).
+const TESTE_CURTO = true;
+const topoDoTeste = () => (so720() || nosDadosMoveis() ? TOPO_720 : isTouch ? TOPO_CELULAR : null);
+
 // ---------------------------------------------------------------- o teste em segundo plano
 // Pedido de 2026-11-27: o diagnóstico roda enquanto a pessoa faz o login (a página entra como "Visitante", ver
 // visitar) ou assiste antes de apertar o Modo jogo. Quem entra rápido e aperta o Modo jogo vê "finalizando o
@@ -1745,6 +1814,9 @@ async function diagnosticoFundoTalvez() {
   if (fundo || testeJoga.testando || entrando || controle.jogo || !st.entrou || !rtc || document.hidden) return;
   const a = st.alvo;
   if (!a || !jogavel()) return;
+  // nos dados móveis: primeiro o aviso; trocou para o Wi-Fi ou seguiu, a próxima volta (1,5 s) testa
+  if (avisoRede.precisa()) { avisoRede.pedir(); return; }
+  if (avisoRede.aberto) return;
   const naEntrada = !$('#entrada').hidden;
   if (!naEntrada && (soVerLan() || (st.lan && !podeJogarLan(maquinaDaTela(a.sh))))) return;
   const dono = a.u.id;
@@ -1777,8 +1849,8 @@ function diagnosticarFundo(key, quem, dono, naEntrada) {
       codecsDoTeste ??= await codecsDaqui(['avc1.640033', 'avc1.4d0033', 'avc1.42e033', 'avc1.42001f'], ['hvc1.1.6.L123.B0']);
       if (rtc?.usarCaminho(dono, 'auto')) await esperarRota(dono, false);
       const rede0 = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
-      diagJogo.marcar('teste da conexão em segundo plano: começou', { naEntrada, quem });
-      r = await testeJoga.rodar(key, { codecs: codecsDoTeste, padrao: PRESET_TV.id, rapido: 16, tudo: false, toque: false });
+      diagJogo.marcar('teste da conexão em segundo plano: começou', { naEntrada, quem, rede: tipoDeRede(), topoKbps: topoDoTeste() });
+      r = await testeJoga.rodar(key, { codecs: codecsDoTeste, padrao: PRESET_TV.id, rapido: 16, tudo: false, toque: false, topoKbps: topoDoTeste(), curto: TESTE_CURTO });
       if (r.tetoParcialKbps) memoriaTeste.guardarParcial(quem, r.tetoParcialKbps);
       if (r.erro) {
         diagJogo.marcar('teste da conexão em segundo plano: não terminou', { erro: r.erro, s: s() });
@@ -1874,7 +1946,7 @@ async function testarConexao(deNovo) {
     if (rtc?.usarCaminho(dono, 'auto')) await esperarRota(dono, false);
     if (jogandoLa !== jl) return null;
     rede0 = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null); // o teste vale para este caminho direto
-    const rodando = testeJoga.rodar(jl.key, { codecs: codecsDoTeste, padrao: PRESET_TV.id, rapido: 16, tudo: deNovo, toque: false });
+    const rodando = testeJoga.rodar(jl.key, { codecs: codecsDoTeste, padrao: PRESET_TV.id, rapido: 16, tudo: deNovo, toque: false, topoKbps: deNovo ? null : topoDoTeste(), curto: TESTE_CURTO && !deNovo });
     painelSeTestando();
     r = await rodando;
     painelTeste.fechar();
@@ -1925,6 +1997,12 @@ async function entrarNoTurbo(deNovo = false) {
   let r = null;
   try {
     turboRecebe.teste = null;
+    // nos dados móveis: o aviso antes de tudo (trocou para o Wi-Fi: o teste de hoje, feito nos dados, não vale mais)
+    if (avisoRede.precisa() || avisoRede.aberto) {
+      turboRecebe.desligar();
+      await avisoRede.pedir();
+      if (jogandoLa !== jl) return;
+    }
     if (turboAuto.ligado || deNovo) {
       turboVolta.parar();
       turboAuto.parar();
@@ -1980,6 +2058,7 @@ function autoDesligado() { // escolheu à mão
 
 $('#jogo-op-pop').insertAdjacentHTML('afterbegin', htmlPresets(PRESET_TV));
 mostrarAuto();
+marcarPesados();
 document.addEventListener('click', (e) => {
   const el = e.target.closest?.('[data-preset]');
   if (!el) return;

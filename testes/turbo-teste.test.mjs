@@ -509,3 +509,64 @@ test('nota: a queda no meio do teste vira dica própria, e não "a velocidade es
   assert.match(n.dicas.join(), /falhou por alguns segundos/);
   assert.doesNotMatch(n.dicas.join(), /velocidade está baixa/);
 });
+
+// 2026-12-01: o teste media até 16–26 Mbps mesmo no celular fraco (720p, até 8 lá) e nos dados móveis
+test('com teto (celular fraco ou dados móveis): a rampa para em 8 Mbps e o teste encurta', () => {
+  const cheio = rodar(() => true, { ps5Kbps: 20000 });
+  const curto = rodar(() => true, { ps5Kbps: 20000, topoKbps: 8000 });
+  assert.deepEqual(curto.passos.filter((d) => !d.confirma).map((d) => d.kbps), [3000, 6000, 8000]);
+  assert.deepEqual([curto.r.tetoKbps, curto.r.livre], [8000, true]);
+  assert.ok(cheio.ms - curto.ms >= 4500, `${cheio.ms} x ${curto.ms}`);
+  // um caminho que corta abaixo do teto continua achando o corte
+  assert.ok(rodar((k) => k < 6000, { ps5Kbps: 20000, topoKbps: 8000 }).r.tetoKbps < 6000);
+});
+
+test('o teste de hoje feito nos dados móveis não vale no Wi-Fi (e o contrário)', () => {
+  let tipo = 'cellular';
+  const agora = () => new Date(2026, 11, 1, 20).getTime();
+  const m = new MemoriaTeste(agora, null, () => tipo);
+  m.guardar('lokao', { tetoKbps: 3000, modo: 15 }, { familia: 'ipv4', rttMs: 60 });
+  assert.equal(m.doDia('lokao').modo, 15);
+  tipo = 'wifi';
+  assert.equal(m.doDia('lokao'), null);
+  assert.equal(m.valido('lokao', { familia: 'ipv4', rttMs: 60 }), null);
+  assert.match(m.porque, /rede do aparelho mudou/);
+  tipo = null; // o iPhone não diz: vale
+  assert.equal(m.doDia('lokao').modo, 15);
+});
+
+// o teste curto (planoCurto, pedido de 2026-12-01: no máximo 5 s)
+import { planoCurto, CURTO_MS } from '../public/js/turbo-teste.js';
+function rodarCurto(resposta, op = {}) {
+  const g = planoCurto(op);
+  const passos = [];
+  let p = g.next();
+  while (!p.done) {
+    passos.push(p.value);
+    p = g.next(resposta(p.value));
+  }
+  return { r: p.value, passos, ms: passos.reduce((s, d) => s + d.ms, 0) };
+}
+
+test('teste curto: aquece e uma rajada como o jogo no topo, menos de 3,5 s medindo', () => {
+  const { r, passos, ms } = rodarCurto((d) => ({ ok: true, chegouKbps: d.kbps }), { ps5Kbps: 20000, topoKbps: 8000 });
+  assert.deepEqual(passos.map((d) => [d.kbps, !!d.aquece, !!d.jogo]), [[4000, true, false], [8000, false, true]]);
+  assert.deepEqual([r.tetoKbps, r.livre], [8000, true]);
+  assert.ok(ms <= 3500 && CURTO_MS <= 2500, String(ms));
+});
+
+test('teste curto: o aquecimento que falha não conta', () => {
+  const { r } = rodarCurto((d) => ({ ok: !d.aquece, chegouKbps: d.kbps }), { ps5Kbps: 20000 });
+  assert.equal(r.livre, true);
+  assert.equal(r.tetoKbps, 20000);
+});
+
+test('teste curto: caminho que leva 5 Mbps fica abaixo disso; quase nada chegou = quebrado (olha o TURN)', () => {
+  const cheio = rodarCurto((d) => ({ ok: false, chegouKbps: Math.min(d.kbps, 5000) }), { ps5Kbps: 20000 }).r;
+  assert.ok(cheio.tetoKbps <= 4300 && cheio.tetoKbps >= 4000, String(cheio.tetoKbps));
+  assert.equal(cheio.quebrado, false);
+  const so_tremeu = rodarCurto((d) => ({ ok: false, chegouKbps: d.kbps }), { topoKbps: 12000 }).r;
+  assert.equal(so_tremeu.tetoKbps, 9000);
+  assert.equal(rodarCurto(() => ({ ok: false, chegouKbps: 300 }), { topoKbps: 8000 }).r.quebrado, true);
+  assert.equal(rodarCurto((d) => ({ ok: false, corte: true, chegouKbps: d.kbps }), { topoKbps: 8000 }).r.quebrado, true);
+});

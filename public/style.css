@@ -4032,6 +4032,9 @@ body.jogo-pc #focus:fullscreen .focus-bar { display: none; }
   box-shadow: 0 0 0 3px rgba(var(--jp-rgb), 0.12);
 }
 .jogo-presets .jp-card.on span { opacity: 0.9; }
+/* celular fraco (jogar.js marcarPesados): o 1080p apagado, ainda clicável */
+.jogo-presets .jp-card.pesado { opacity: 0.45; }
+.jogo-presets .jp-card.pesado.on { opacity: 0.8; }
 .jogo-presets .jp-manual, #toque-jogo .jogo-presets .jp-manual { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 8px; min-height: 36px; padding: 7px 10px; }
 .jogo-presets .jp-manual b { font-size: 13px; font-weight: 700; }
 .jogo-presets .jp-manual small, #toque-jogo .jogo-presets .jp-manual small { display: inline; font-size: 11px; font-weight: 500; opacity: 0.55; white-space: nowrap; }

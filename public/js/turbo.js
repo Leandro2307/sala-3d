@@ -2066,6 +2066,10 @@ export class TurboRecebe {
     this.realce = false; // realce de nitidez (Realce): vale na próxima vez que o turbo ligar
     // as acelerações tentadas no decodificador, em ordem (configurarDec, proximaAceleracao)
     this.aceleracoes = ['prefer-hardware'];
+    // começar já no decodificador do processador (o ajuste 2 de segurando), sem esperar a placa segurar
+    // quadros de novo: o /jogar liga num Android que já mostrou isso (jogar.js PROC_CHAVE). Recusado pelo
+    // processador antes do 1º quadro, volta à placa (largarProcDeCara). Vale na próxima vez que o turbo ligar.
+    this.processadorDeCara = false;
     // formas de teste (TV, tv.js): os codecs pedidos exatamente assim (sem conferir o isConfigSupported) e
     // a imagem codificada no PC mesmo quando o PS5 caberia repassado. Valem na próxima vez que o turbo ligar.
     this.codecsForcados = null;
@@ -2174,7 +2178,8 @@ export class TurboRecebe {
       relogios: [], // { rtt, dif }: dos pongs com a hora de lá (versão 2)
       dif: null, // relógio de quem compartilha − o meu, do pong de menor ida e volta
       // o decodificador segurando quadros (segurando): 0 como veio, 1 SPS reescrito, 2 processador, 3 nada a fazer
-      ajusteDec: 0,
+      ajusteDec: this.processadorDeCara ? 2 : 0,
+      procDeCara: !!this.processadorDeCara, // começou no processador sem a placa ter segurado (largarProcDeCara)
       spsReescrito: false, // o SPS foi reescrito já ao configurar (configurarDec)
       filaDec: [], // a fila do próprio decodificador (decodeQueueSize) a cada quadro: separa lento de segurando
       rxBytes: 0, rxEm: 0, // o que chegou desde o último aviso de fila (vai como rx para quem compartilha)
@@ -2293,7 +2298,7 @@ export class TurboRecebe {
             s.esperaChave = true;
             // a aceleração pedida não existe neste aparelho (TV LG webOS, Chrome 94: "Unsupported
             // configuration" com o isConfigSupported dizendo sim): tenta a próxima da lista
-            if (this.proximaAceleracao(s, err)) {
+            if (this.largarProcDeCara(s, err) || this.proximaAceleracao(s, err)) {
               this.configurarDec(s);
               this.pedirChave(s, true);
               return;
@@ -2328,10 +2333,22 @@ export class TurboRecebe {
       s.seguros = 0;
     } catch (err) {
       console.warn('[turbo] configurar', err);
-      if (this.proximaAceleracao(s, err)) return this.configurarDec(s);
+      if (this.largarProcDeCara(s, err) || this.proximaAceleracao(s, err)) return this.configurarDec(s);
       if (this.recusouHevc(s, err)) return;
       this.falhou('decodificador');
     }
+  }
+
+  // Começou no processador (processadorDeCara) e ele errou antes de soltar o 1º quadro: volta à placa,
+  // com o caminho de sempre (ela segurando de novo, segurando leva ao processador outra vez)
+  largarProcDeCara(s, err) {
+    if (!s.procDeCara || s.ajusteDec !== 2 || (s.saiuDoDec || 0) > 0) return false;
+    s.procDeCara = false;
+    s.ajusteDec = 0;
+    try { if (s.dec && s.dec.state !== 'closed') s.dec.close(); } catch { /* já fechado */ }
+    s.dec = null;
+    this.onEvento?.('turbo: o processador recusou de cara, voltando à placa', { erro: String(err?.message || err).slice(0, 160) });
+    return true;
   }
 
   // Nenhuma aceleração aceitou o H.265 (TV LG webOS com Chrome 120, teste de 2026-11-23 00:42: "Unsupported
