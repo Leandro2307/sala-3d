@@ -763,8 +763,8 @@ export class TesteJoga {
         curto,
       };
       this.onEvento?.('teste da conexão', r);
-      const { degraus, caminhos, turn: tr, ...curto } = r;
-      this.dizer(t, { resultado: { ...curto, turn: tr && { erro: tr.erro, rttMs: tr.rttMs, tetoKbps: tr.tetoKbps, degraus: tr.degraus.map((x) => `${x.kbps}${x.ok ? ' ok' : ` ${x.porque}`}`) }, degraus: degraus.map((x) => `${x.kbps}${x.ok ? ' ok' : ` ${x.porque}`}`) } });
+      const { degraus, caminhos, turn: tr, ...enxuto } = r;
+      this.dizer(t, { resultado: { ...enxuto, turn: tr && { erro: tr.erro, rttMs: tr.rttMs, tetoKbps: tr.tetoKbps, degraus: tr.degraus.map((x) => `${x.kbps}${x.ok ? ' ok' : ` ${x.porque}`}`) }, degraus: degraus.map((x) => `${x.kbps}${x.ok ? ' ok' : ` ${x.porque}`}`) } });
       this.onProgresso?.({ etapa: 'fim', texto: 'Pronto' });
       return r;
     } catch (err) {
