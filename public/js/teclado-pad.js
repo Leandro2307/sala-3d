@@ -171,6 +171,7 @@ export class TecladoPad {
   desligar() {
     if (!this.ativo) return;
     this.ativo = false;
+    this.autoPar = false;
     this.carro = false;
     this.onCarro(false);
     this.zerar();
@@ -425,8 +426,20 @@ export class TecladoPad {
     this.pad.movimento?.('teclado', gi.fusao.estado());
   }
 
+  // O aviso L + R do GTA ("Arraste o mouse para a esquerda e segure D", avisos-botoes-tela.js onPar): a gente
+  // faz por quem joga (pedido do usuário, 2026-12-02): enquanto ele está na tela, o analógico esquerdo fica
+  // todo para a direita e o direito todo para a esquerda; some o aviso, solta. Fica fora do zerar() (o par
+  // continua na tela mesmo se as teclas soltarem) e o que a pessoa aperta junto continua somando.
+  parAutomatico(sim) {
+    sim = !!sim && this.ativo;
+    if (sim === !!this.autoPar) return;
+    this.autoPar = sim;
+    this.enviar();
+  }
+
   enviar() {
-    const tem = (id) => (this.eixos.get(id)?.size ? 1 : 0);
+    const auto = this.autoPar ? { 'lx+': 1, 'rx-': 1 } : {};
+    const tem = (id) => (this.eixos.get(id)?.size || auto[id] ? 1 : 0);
     let lx = tem('lx+') - tem('lx-');
     let ly = tem('ly+') - tem('ly-');
     // no carro não: o W também é para frente, e o volante (W + A) viraria só 70%

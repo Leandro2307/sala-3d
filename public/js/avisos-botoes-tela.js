@@ -48,7 +48,11 @@ const ANDAR = { cima: 'ly-', baixo: 'ly+', esq: 'lx-', dir: 'lx+' };
 // piscava): enquanto um dos dois continua na tela o par continua, e sem nenhum ele fica mais PAR_MS; o que
 // faltar fica no último lugar visto.
 const PAR_MS = 3000;
-const CARD_PAR = `<span class="par-mouse">${mouse('', 'esq')}</span><b>Arraste o mouse para a esquerda</b><small>e segure D</small>`;
+// O par também é feito sozinho por quem joga (onPar, teclado-pad.js parAutomatico): esse não espera os PAR_MS
+// do card, solta quando nem o L nem o R foram vistos por AUTO_MS (umas 3 análises), para não continuar andando
+// e virando a câmera depois do aviso sumir.
+const AUTO_MS = 700;
+const CARD_PAR = `<span class="par-mouse">${mouse('', 'esq')}</span><b>Fazendo por você</b><small>D + mouse para a esquerda, até o aviso sumir</small>`;
 function parLR(lista) {
   const l = lista.find((a) => a.id === 'andar'), r = lista.find((a) => a.id === 'olhar');
   if (!l || !r || r.x <= l.x) return null;
@@ -83,8 +87,11 @@ export class AvisosBotoes {
   // noCarro(): as teclas do carro valem agora (o L2 e o R2 mostram as do carro)
   // querHud(): procurar também o HUD do canto de cima à direita; onArma(geo|null): mudou (geo: hudCanto)
   // querCanto(): procurar texto do jogo no canto de baixo à direita; onTexto(sim): mudou (2 análises para entrar, 4 para sair)
-  constructor({ camada, video, telaTurbo, querCarro = () => false, onCarro = () => {}, noCarro = () => false, querHud = () => false, onArma = () => {}, querCanto = () => false, onTexto = () => {} }) {
+  // onPar(sim): o par L + R entrou na tela / saiu (sim: true enquanto ele está lá)
+  constructor({ camada, video, telaTurbo, querCarro = () => false, onCarro = () => {}, noCarro = () => false, querHud = () => false, onArma = () => {}, querCanto = () => false, onTexto = () => {}, onPar = () => {} }) {
     this.camada = camada;
+    this.onPar = onPar;
+    this.parAgora = false;
     this.querCanto = querCanto;
     this.onTexto = onTexto;
     this.texto = false;
@@ -122,6 +129,7 @@ export class AvisosBotoes {
       clearInterval(this.relogio);
       this.worker?.postMessage({ limpar: true });
       this.parVisto = null;
+      this.avisarPar(false);
       if (this.arma) { this.arma = null; this.onArma(null); }
       this.armaSim = this.armaNao = 0;
       if (this.texto) { this.texto = false; this.onTexto(false); }
@@ -258,6 +266,7 @@ export class AvisosBotoes {
       par = { l: l || pv.l, r: r || pv.r };
       lista = [...lista.filter((a) => a !== l && a !== r && a.id !== 'andar' && a.id !== 'olhar'), par.l, par.r];
     } else this.parVisto = null;
+    this.avisarPar(!!this.parVisto && agora - this.parVisto.em < AUTO_MS);
     if (par) lista = lista.map((a) => (a === par.l ? { ...a, dir: 'dir' } : a === par.r ? { ...a, dir: 'esq' } : a));
     const rotulos = {};
     const carro = !!this.noCarro();
@@ -295,6 +304,12 @@ export class AvisosBotoes {
       el.classList.toggle('icone', !!r.icone);
     });
     for (const el of velhas.slice(avisos.length)) el.remove();
+  }
+
+  avisarPar(sim) {
+    if (sim === this.parAgora) return;
+    this.parAgora = sim;
+    this.onPar(sim);
   }
 
   // o card do par L + R (parLR): centrado em cima dos dois ícones

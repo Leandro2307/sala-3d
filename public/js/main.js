@@ -5393,6 +5393,11 @@ const avisosBotoes = new AvisosBotoes({
   // texto do jogo (CELULAR, DORMIR…) no canto de baixo à direita: as dicas e o "a pé" saem da frente
   querCanto: () => !$('#jogo-hud-modo').hidden || textoNoCantoAgora,
   onTexto: (sim) => { textoNoCantoAgora = sim; posHudModo(); },
+  // o aviso L + R do GTA ("Arraste o mouse para a esquerda e segure D"): o controle faz sozinho até ele sumir
+  onPar: (sim) => {
+    tecladoPad.parAutomatico(sim);
+    diagJogo.evento(sim ? 'aviso L + R: fazendo sozinho (D + mouse para a esquerda)' : 'aviso L + R saiu: soltou');
+  },
 });
 turboRecebe.espiar = (frame) => avisosBotoes.espiar(frame);
 // tremores que chegaram aqui (quem joga), para o relatório (ver receberVolta)
