@@ -934,7 +934,16 @@ function estadoLan(room) {
 // computador, o resumo da máquina (public/js/marca-aparelho.js)
 function marcasDe(ip, marca) {
   const ok = (v) => typeof v === 'string' && /^[a-z0-9]{6,40}$/.test(v);
-  return [ip ? `ip:${ip}` : null, ok(marca?.ap) ? `ap:${marca.ap}` : null, ok(marca?.pc) ? `pc:${marca.pc}` : null].filter(Boolean);
+  const faixa = faixaDoIp(ip);
+  return [ip ? `ip:${ip}` : null, ok(marca?.ap) ? `ap:${marca.ap}` : null, ok(marca?.pc) ? `pc:${marca.pc}` : null,
+    ok(marca?.cel) && faixa ? `cel:${marca.cel}@${faixa}` : null].filter(Boolean);
+}
+// a faixa do IP (o celular troca de IP dentro dela na mesma operadora): IPv4 /24, IPv6 /48
+function faixaDoIp(ip) {
+  const v4 = String(ip || '').replace(/^::ffff:/i, '');
+  if (/^d+.d+.d+.d+$/.test(v4)) return v4.split('.').slice(0, 3).join('.');
+  const g = String(ip || '').toLowerCase().split(':');
+  return g.length >= 4 && g.slice(0, 3).every((x) => /^[0-9a-f]{1,4}$/.test(x)) ? g.slice(0, 3).join(':') : null;
 }
 // a máquina de uma tela compartilhada: a do PS5 direto é o PS5, o resto é o PC
 const maquinaDaTela = (sh) => (sh?.superficie === 'ps5' || sh?.titulo === 'PS5' ? 'ps5' : 'pc');

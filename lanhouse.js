@@ -142,15 +142,15 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
 
   // ---------------------------------------------------------- teste grátis
   // marcas: ["ip:1.2.3.4", "ap:…", "pc:…"] (server.js marcasDe; só o IP, em texto, também vale)
-  const marcasDe = (m) => (Array.isArray(m) ? m : m ? [`ip:${m}`] : []).filter((x) => typeof x === 'string' && /^(ip|ap|pc):./.test(x));
+  const marcasDe = (m) => (Array.isArray(m) ? m : m ? [`ip:${m}`] : []).filter((x) => typeof x === 'string' && /^(ip|ap|pc|cel):./.test(x));
   // { fim } com o teste correndo; { acabou: true } já usado (por esta conta, ou por outra do mesmo IP ou do mesmo
-  // aparelho: { outra: 'ip' | 'ap' | 'pc' }); {} nunca usou
+  // aparelho: { outra: 'ip' | 'ap' | 'pc' | 'cel' }); {} nunca usou
   function teste(sala, conta, marcas, agora = Date.now()) {
     const c = conta ? testes.get(`${sala}|c:${conta}`) : null;
     if (c) return c.fim > agora ? { fim: c.fim } : { acabou: true };
     for (const m of marcasDe(marcas)) {
       const t = testes.get(`${sala}|${m}`);
-      if (t && t.conta !== conta) return { acabou: true, outra: m.slice(0, 2), ip: m.startsWith('ip:') };
+      if (t && t.conta !== conta) return { acabou: true, outra: m.split(':')[0], ip: m.startsWith('ip:') };
     }
     return {};
   }

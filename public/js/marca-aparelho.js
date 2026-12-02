@@ -6,9 +6,13 @@
 //   pc: só no computador, um resumo da máquina (placa de vídeo, núcleos, memória, tela, fuso e o desenho do canvas,
 //       que muda com a placa, o driver e as fontes): pega a aba anônima e o outro navegador do mesmo PC. No celular
 //       não vai: aparelhos do mesmo modelo dariam o mesmo resumo e uma pessoa barraria a outra.
+//   cel: só no celular, o resumo do modelo (placa, tela, densidade, núcleos, memória). Sozinho juntaria todo mundo
+//       com o mesmo modelo; o servidor junta com a faixa do IP (server.js marcasDe): o mesmo modelo na mesma faixa
+//       da operadora (o arthurfernando testou de novo em 01/12 do mesmo Samsung A15, de 177.137.24.225 e .240).
+//       Os mesmos campos do relatório (jogo-diag.js ambiente): scripts/marcas-testes-antigos.js refaz o resumo.
 const CHAVE = 'lan-aparelho';
 
-function resumo(txt) {
+export function resumo(txt) {
   // cyrb53: 53 bits bastam para separar máquinas, e é síncrono
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < txt.length; i++) {
@@ -68,12 +72,28 @@ function resumoDoPc() {
   }
 }
 
+// o resumo do modelo do celular: os campos do relatório, tela deitada ou em pé dá no mesmo
+export function resumoDoCelular({ gpu, largura, altura, dpr, nucleos, memoria }) {
+  return resumo(['cel', gpu || '', `${Math.max(largura, altura)}x${Math.min(largura, altura)}`, Number(dpr || 1).toFixed(2), nucleos || 0, memoria || 0].join('|'));
+}
+function celular() {
+  if (!ehCelular()) return null;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String((ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER)) || '');
+    return resumoDoCelular({ gpu, largura: screen.width, altura: screen.height, dpr: devicePixelRatio, nucleos: navigator.hardwareConcurrency, memoria: navigator.deviceMemory });
+  } catch {
+    return null;
+  }
+}
+
 let marca = null;
 export function marcaAparelho() {
   if (!marca) {
     let ap = null;
     try { ap = idGuardado(); } catch { /* sem cookie nem armazenamento */ }
-    marca = { ap, pc: resumoDoPc() };
+    marca = { ap, pc: resumoDoPc(), cel: celular() };
   }
   return marca;
 }

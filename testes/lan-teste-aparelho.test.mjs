@@ -72,3 +72,15 @@ test('as marcas do aparelho ficam guardadas e o "outro teste" do dono apaga as d
   assert.equal((await depois.novoTeste('principal', 'luciacaminos')).ok, true);
   assert.deepEqual(depois.teste('principal', 'jasonduval', LUCIA), {});
 });
+
+test('o mesmo celular em outro IP da mesma faixa (arthurfernando, 01/12) não testa de novo', async (t) => {
+  const { lan } = await montar(t);
+  const { resumoDoCelular } = await import('../public/js/marca-aparelho.js');
+  const a15 = { gpu: 'Mali-G57 MC2', dpr: 2.356250047683716, nucleos: 8, memoria: 4 };
+  const deitado = resumoDoCelular({ ...a15, largura: 994, altura: 459 });
+  assert.equal(resumoDoCelular({ ...a15, largura: 459, altura: 994 }), deitado);
+  assert.ok(lan.comecarTeste('principal', 'arthur fernando', ['ip:177.137.24.225', `cel:${deitado}@177.137.24`], 300_000));
+  assert.equal(lan.teste('principal', 'arthurfernadofernand', ['ip:177.137.24.240', 'ap:novonavegador1', `cel:${deitado}@177.137.24`]).outra, 'cel');
+  // o mesmo modelo em outra faixa (outra pessoa com um A15) testa
+  assert.deepEqual(lan.teste('principal', 'outra', ['ip:189.1.2.3', `cel:${deitado}@189.1.2`]), {});
+});
