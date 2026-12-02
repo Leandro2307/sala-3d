@@ -2975,9 +2975,10 @@ export class TurboRecebe {
     const aCaminho = s.esperaChave || s.montando;
     if (!graca && aCaminho && s.desenhou && agora - s.desenhou > PAROU_MS && s.canal.readyState === 'open') return this.desistir(s, 'lento');
     if (!graca && s.filaLentaDesde && agora - s.filaLentaDesde > FILA_LENTA_MS) return this.desistir(s, 'lento');
-    if (!graca && s.fundoDesde && agora - s.fundoDesde > FILA_FUNDO_MS) {
+    // semFundo: nesta sessão o vídeo normal já saiu pior que isso (TurboVolta.fundoNaoVale, turbo-auto.js)
+    if (!graca && !this.semFundo && s.fundoDesde && agora - s.fundoDesde > FILA_FUNDO_MS) {
       this.onEvento?.('turbo: no menor tamanho e a fila não baixa — vídeo normal', { altura: s.tela?.height || null, filaMs: s.filaMs });
-      return this.falhou('lento');
+      return this.falhou('lento', true);
     }
     // parado esperando um quadro-chave que não veio (o pedido se perdeu): pede de novo
     if (s.esperaChave && agora - s.pedidoEm > 500) this.pedirChave(s);
@@ -3017,13 +3018,14 @@ export class TurboRecebe {
     this.falhou(motivo);
   }
 
-  falhou(motivo) {
+  // fundo: no menor tamanho com a fila alta (vigiar, FILA_FUNDO)
+  falhou(motivo, fundo = false) {
     const s = this.s;
     if (s) {
       s.bandaFalha = this.bandaDoSocorro(s);
       const c = s.cfgAtual;
       this.ultimaFalha = {
-        motivo, bandaKbps: s.bandaFalha, socorreu: !!s.socorreu, ms: Math.round(performance.now() - s.inicio),
+        motivo, ...(fundo ? { fundo: true } : {}), bandaKbps: s.bandaFalha, socorreu: !!s.socorreu, ms: Math.round(performance.now() - s.inicio),
         cfg: c ? `${c.codec} ${c.w}×${c.h}${c.description ? '' : ' sem description'}` : null, // nulo: a configuração nem chegou
         kb: Math.round(s.conta.bytes / 1024), // o que chegou pelo canal
         saiuDoDec: s.saiuDoDec || 0, desenhados: s.conta.desenhados,

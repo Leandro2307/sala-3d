@@ -141,6 +141,46 @@ test('volta do turbo: espera crescente, desiste depois de 4 e não insiste no qu
   assert.equal(ligou, 4);
 });
 
+test('volta do turbo: desistiu no fundo e o vídeo normal saiu pior (Yumi, 2026-12-02) — volta sem a regra da fila', () => {
+  const marcados = [];
+  const eventos = [];
+  let t = 0;
+  let ligou = 0;
+  const v = new TurboVolta({ ligar: () => { ligou++; v.ligou(); }, pode: () => true, agora: () => t, esperar: (f, ms) => { marcados.push({ f, ms }); return marcados.length; }, cancelar: () => {}, onEvento: (texto) => eventos.push(texto) });
+  v.ligou();
+  for (const q of [48, 50, 47, 54]) { t += 2000; v.amostra({ turbo: {}, fpsFinal: q }); }
+  assert.equal(v.falhou('lento', true), true);
+  assert.equal(marcados.at(-1).ms, 12_000); // mede o vídeo normal antes de voltar (e não 6 s)
+  for (const q of [6, 17, 11, 3, 24]) { t += 2000; v.amostra({ fpsFinal: q }); } // a primeira (troca) não conta
+  marcados.at(-1).f();
+  assert.equal(ligou, 1);
+  assert.equal(v.fundoNaoVale, true);
+  assert.match(eventos.join('\n'), /saiu pior que o turbo/);
+  // desistiu de novo por outra coisa: segue valendo; parar (fim do jogo) zera
+  v.falhou('lento');
+  assert.equal(v.fundoNaoVale, true);
+  v.parar();
+  assert.equal(v.fundoNaoVale, false);
+});
+
+test('volta do turbo: desistiu no fundo e o vídeo normal foi melhor (kazu, 2026-11-19) — a regra continua', () => {
+  const marcados = [];
+  let t = 0;
+  const v = new TurboVolta({ ligar: () => v.ligou(), pode: () => true, agora: () => t, esperar: (f, ms) => { marcados.push({ f, ms }); return marcados.length; }, cancelar: () => {} });
+  v.ligou();
+  for (const q of [40, 38, 42]) { t += 2000; v.amostra({ turbo: {}, fpsFinal: q }); }
+  v.falhou('lento', true);
+  for (const q of [10, 55, 54, 56, 55]) { t += 2000; v.amostra({ fpsFinal: q }); }
+  marcados.at(-1).f();
+  assert.equal(v.fundoNaoVale, false);
+  // o automático ligou o turbo antes da hora: confere ali mesmo
+  for (const q of [50, 52]) { t += 2000; v.amostra({ turbo: {}, fpsFinal: q }); }
+  v.falhou('lento', true);
+  for (const q of [5, 8, 9]) { t += 2000; v.amostra({ fpsFinal: q }); }
+  v.ligou();
+  assert.equal(v.fundoNaoVale, true);
+});
+
 // ------------------------------------------------------------------ o canal parado (quem compartilha)
 function repassando({ inicio = -60_000, rxs = [12_000] } = {}) {
   const eventos = [];

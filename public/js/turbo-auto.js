@@ -270,6 +270,16 @@ export class TurboAuto {
 const ESPERAS = [6000, 20_000, 60_000, 120_000];
 const DUROU_MS = 60_000; // durou isto depois de voltar: as tentativas zeram
 const VOLTAM = new Set(['lento', 'sem-imagem', 'conexao', 'codificador']);
+// O turbo que desiste no menor tamanho com a fila alta (turbo.js, FILA_FUNDO) aposta que o vídeo normal vai
+// melhor no mesmo caminho. Relatórios até 2026-12-02: em 16 desistências assim, o vídeo normal saiu pior que
+// o turbo de antes em todas (a Yumi, pelo TURN: o turbo a 48–54 qps, o vídeo normal a 3–24 qps e até 1,9 s
+// de atraso, e o turbo caiu 6 vezes em 3 min). Agora, desistiu assim, a volta espera pelo menos FUNDO_MEDE_MS
+// medindo o vídeo normal (sem as amostras dos FUNDO_TROCA_MS da troca); saiu pior que o turbo por mais de
+// FUNDO_PIOR qps, o turbo volta sem essa regra (fundoNaoVale, TurboRecebe.semFundo) até o fim do jogo.
+const FUNDO_MEDE_MS = 12_000;
+const FUNDO_TROCA_MS = 3000;
+const FUNDO_PIOR = 10;
+const QPS_TURBO = 4; // as últimas amostras do turbo, para comparar
 
 export class TurboVolta {
   // ligar(): liga o turbo de novo; pode(): ainda está jogando, quer turbo e ele está desligado
@@ -278,12 +288,16 @@ export class TurboVolta {
     this.n = 0;
     this.t = null;
     this.ligouEm = 0;
+    this.qpsTurbo = [];
+    this.fundo = null; // desistiu no fundo: { turbo, em, normal: [] }
+    this.fundoNaoVale = false;
   }
 
   // o turbo foi ligado (pela pessoa, pelo automático ou por aqui)
   ligou() {
     this.cancelar(this.t);
     this.t = null;
+    this.conferirFundo();
     this.ligouEm = this.agora();
   }
 
@@ -291,13 +305,43 @@ export class TurboVolta {
     this.cancelar(this.t);
     this.t = null;
     this.n = 0;
+    this.fundo = null;
+    this.fundoNaoVale = false;
+    this.qpsTurbo = [];
   }
 
-  // true: vai tentar de novo
-  falhou(motivo) {
+  // a cada amostra do relatório (2 s); oculta: a página em segundo plano
+  amostra(r, oculta = false) {
+    if (!r || oculta) return;
+    const qps = r.fpsFinal ?? null;
+    if (r.turbo) {
+      if (qps == null) return;
+      this.qpsTurbo.push(qps);
+      if (this.qpsTurbo.length > QPS_TURBO) this.qpsTurbo.shift();
+      return;
+    }
+    if (this.fundo && qps != null && this.agora() - this.fundo.em >= FUNDO_TROCA_MS) this.fundo.normal.push(qps);
+  }
+
+  // na hora de o turbo voltar, depois de desistir no fundo: o vídeo normal foi pior?
+  conferirFundo() {
+    const f = this.fundo;
+    this.fundo = null;
+    if (!f || f.turbo == null || f.normal.length < 2) return;
+    const normal = media(f.normal);
+    if (normal >= f.turbo - FUNDO_PIOR) return;
+    this.fundoNaoVale = true;
+    this.onEvento?.('turbo: o vídeo normal saiu pior que o turbo no menor tamanho — o turbo volta e não desiste mais pela fila', { turboQps: Math.round(f.turbo), normalQps: Math.round(normal), amostras: f.normal.length });
+  }
+
+  // true: vai tentar de novo. fundo: desistiu no menor tamanho com a fila alta (TurboRecebe.ultimaFalha.fundo)
+  falhou(motivo, fundo = false) {
     if (!VOLTAM.has(motivo)) return false;
     if (this.agora() - this.ligouEm > DUROU_MS) this.n = 0;
-    const ms = ESPERAS[this.n];
+    this.fundo = fundo && !this.fundoNaoVale ? { turbo: media(this.qpsTurbo), em: this.agora(), normal: [] } : null;
+    this.qpsTurbo = [];
+    const espera = ESPERAS[this.n];
+    const ms = espera != null && this.fundo ? Math.max(espera, FUNDO_MEDE_MS) : espera;
     if (ms == null) {
       this.onEvento?.('turbo: não voltou depois de várias tentativas, fica no vídeo normal', { tentativas: this.n });
       return false;
@@ -306,6 +350,7 @@ export class TurboVolta {
     this.cancelar(this.t);
     this.t = this.esperar(() => {
       this.t = null;
+      this.conferirFundo();
       if (!this.pode()) return;
       this.onEvento?.('turbo: tentando de novo sozinho', { tentativa: this.n, motivo });
       this.ligar();

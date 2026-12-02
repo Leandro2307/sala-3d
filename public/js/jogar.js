@@ -1419,7 +1419,7 @@ const turboRecebe = new TurboRecebe({
   onFalhou: (motivo) => {
     diagJogo.evento('modo turbo falhou: vídeo normal de volta', { motivo });
     if (turboRecebe.ultimaFalha) diagJogo.evento('turbo: como estava ao desistir', turboRecebe.ultimaFalha);
-    turboVolta.falhou(motivo); // sem aviso na tela: o vídeo normal entra sozinho e o relatório guarda o motivo
+    turboVolta.falhou(motivo, !!turboRecebe.ultimaFalha?.fundo); // sem aviso na tela: o vídeo normal entra sozinho e o relatório guarda o motivo
     if (motivo === 'decodificador') decodificadorRecusou();
   },
 });
@@ -1472,6 +1472,7 @@ function ligarTurbo() {
   vidaPedida = CANAL_CONFIAVEL ? null : p?.vida ?? TTL_MS;
   turboRecebe.vidaMs = CANAL_CONFIAVEL ? p?.vida ?? TTL_MS : vidaDoCanal(vidaPedida, rttDoDono?.dono === jogandoLa.key.split('~')[0] ? rttDoDono.ms : null);
   turboVolta.ligou();
+  turboRecebe.semFundo = turboVolta.fundoNaoVale; // o vídeo normal já saiu pior: não desiste pela fila no fundo
   turboRecebe.h265 = !!p?.h265;
   turboRecebe.lisoPct = p?.lisoPct ?? LISO_PCT;
   turboRecebe.lisoMax = p?.lisoMax ?? LISO_MAX;
@@ -1735,6 +1736,7 @@ function amostraDoAuto(resumo) {
   if (turboRecebe.depoisDaFalha && turboRecebe.ligado && performance.now() - turboVolta.ligouEm > 60_000) turboRecebe.depoisDaFalha = null;
   vigiarDecodificador(resumo);
   turboAuto.amostra(resumo, document.hidden);
+  turboVolta.amostra(resumo, document.hidden);
   verCaminho(resumo);
   conferirPrevisto(resumo);
 }
