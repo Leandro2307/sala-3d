@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS sala3d_reservas (
 
 -- lan house: o teste grátis de 2 min já usado (um por conta e um por IP, ver lanhouse.js)
 CREATE TABLE IF NOT EXISTS sala3d_testes (
-  chave  VARCHAR(120) NOT NULL,     -- "sala|c:conta" ou "sala|ip:1.2.3.4"
+  chave  VARCHAR(120) NOT NULL,     -- "sala|c:conta", "sala|ip:1.2.3.4", "sala|ap:..." (navegador) ou "sala|pc:..." (resumo do PC)
   conta  VARCHAR(20)  NOT NULL,     -- a conta que começou o teste
   fim    BIGINT       NOT NULL,     -- ms desde 1970 (UTC): o fim dos 2 minutos
   PRIMARY KEY (chave)

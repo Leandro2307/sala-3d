@@ -25,6 +25,7 @@
 // Quedas: a conexão com o servidor que pisca entra de novo sem recarregar (reentrar; só um deploy recarrega),
 // e a tela do jogo que saiu e voltou põe a TV no jogo sozinha (tentarVoltar, até 3 min).
 import { RTC } from './rtc.js';
+import { marcaAparelho } from './marca-aparelho.js';
 import { contarCulpa, culpaDe, linhaDaCulpa, Sonda } from './culpa.js';
 
 const $ = (s) => document.querySelector(s);
@@ -133,6 +134,8 @@ function entrar() {
     passe,
     lan: conta?.token || null,
     tv: true,
+    // o teste grátis é um por aparelho também; na TV só o número guardado (TVs do mesmo modelo têm o mesmo resumo)
+    marca: { ap: marcaAparelho().ap },
     ...(FUNDO ? { fundo: true } : {}), // a imagem atrás do login do /jogar: oculta na sala (server.js)
     proto: 2,
   }, (data) => {

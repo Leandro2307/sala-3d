@@ -28,6 +28,7 @@
 import { RTC } from './rtc.js';
 import { precisaOferecer, oferecerAluguel } from './oferta-aluguel.js';
 import { Controle } from './controle.js';
+import { marcaAparelho } from './marca-aparelho.js';
 import { TurboRecebe, TTL_MS, vidaDoCanal, LISO_PCT, LISO_MAX } from './turbo.js';
 import { TurboAuto, TurboVolta, foraDoModo } from './turbo-auto.js';
 import { TesteJoga, MemoriaTeste, codecsDaqui } from './turbo-teste.js';
@@ -304,6 +305,7 @@ function entrar() {
   st.visita = visita;
   socket.emit('join', {
     room: SALA, name: visita ? 'Visitante' : conta?.nome, color: '#6ee7c8', mic: false, passe, lan: conta?.token || null, proto: 2,
+    marca: marcaAparelho(), // o teste grátis é um por aparelho também (marca-aparelho.js)
     ...(visita ? { visita: true } : {}),
   }, (data) => {
     // o "Visitante" recusado (servidor sem ele): espera o login, sem recarregar

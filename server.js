@@ -922,13 +922,19 @@ function estadoLan(room) {
       e.semTeste.push(u.id);
       continue;
     }
-    const t = lan.teste(room.id, u.conta, u.ip);
+    const t = lan.teste(room.id, u.conta, u.marcas);
     if (t.fim) e.teste[u.id] = t.fim;
     else if (t.acabou) e.semTeste.push(u.id);
   }
   // a hora do servidor: a página conta quanto falta para o fim da vez pelo relógio daqui, não o dela
   e.agora = Date.now();
   return e;
+}
+// o que marca quem já usou o teste grátis (lanhouse.js teste): o IP, o número guardado no navegador e, no
+// computador, o resumo da máquina (public/js/marca-aparelho.js)
+function marcasDe(ip, marca) {
+  const ok = (v) => typeof v === 'string' && /^[a-z0-9]{6,40}$/.test(v);
+  return [ip ? `ip:${ip}` : null, ok(marca?.ap) ? `ap:${marca.ap}` : null, ok(marca?.pc) ? `pc:${marca.pc}` : null].filter(Boolean);
 }
 // a máquina de uma tela compartilhada: a do PS5 direto é o PS5, o resto é o PC
 const maquinaDaTela = (sh) => (sh?.superficie === 'ps5' || sh?.titulo === 'PS5' ? 'ps5' : 'pc');
@@ -991,7 +997,7 @@ function podeJogarLan(room, user, donoDaTela, tela) {
   const fila = contasDaFila(room, m);
   if (fila && !fila.includes(user.conta)) return false;
   if (!testeMinDe(room)) return false; // teste grátis desligado pelo dono
-  return !!user.conta && !lan.teste(room.id, user.conta, user.ip).acabou;
+  return !!user.conta && !lan.teste(room.id, user.conta, user.marcas).acabou;
 }
 // lan house: a pessoa entrou na sala (ou na conta): o tempo que o dono liberou para ela começa a contar agora
 function comecarLiberadasDe(room, conta) {
@@ -1014,7 +1020,7 @@ function comecarTesteLan(room, user, tela) {
   if (testeNaMaquina(room, m)) return; // outra pessoa já está no teste desta máquina (a própria já começou)
   const fila = contasDaFila(room, m);
   if (fila && !fila.includes(user.conta)) return;
-  const fim = lan.comecarTeste(room.id, user.conta, user.ip, testeMinDe(room) * 60_000);
+  const fim = lan.comecarTeste(room.id, user.conta, user.marcas, testeMinDe(room) * 60_000);
   if (!fim) return;
   (room.lanTesteMaq ??= {})[m] = { conta: user.conta, fim };
   filaDe(room).comecouTeste(m, user.conta, fim);
@@ -1771,7 +1777,10 @@ function attachSockets(io) {
         // conectado (recebe a imagem, faz o teste da conexão), mas fora do boneco, da lista, das contas e dos avisos
         // de entrada: o "Visitante" até o login e a imagem de fundo do login (pedido de 2026-11-27)
         oculto: visita || fundoDoLogin,
-        ip: ipDe(), // o teste grátis da lan house é um por conta e um por IP
+        ip: ipDe(),
+        // o teste grátis da lan house é um por conta, um por IP e um por aparelho (public/js/marca-aparelho.js): em
+        // 2026-12-01 a mesma pessoa testou com duas contas no mesmo PC, trocando de IP pela VPN do Opera
+        marcas: marcasDe(ipDe(), data?.marca),
         p: [0, 0, -4], r: Math.PI, a: 0, s: 0,
       };
       user.moedas = saldoDe(user.name);
@@ -1848,7 +1857,7 @@ function attachSockets(io) {
       setTimeout(async () => {
         if (!room?.config?.lanhouse?.ligada || !testeMinDe(room) || !user?.conta || !socket.connected || dono || socket.data.tela || user.shares.size) return;
         try {
-          const paradas = await lan.chegouNovo(room.id, user.conta, user.ip);
+          const paradas = await lan.chegouNovo(room.id, user.conta, user.marcas);
           if (!paradas.length) return;
           // a máquina continua na sala para a pessoa nova testar (o vigiarJogoLan não tira o PS5 nem fecha o jogo)
           for (const m of paradas) if (room.lanMaquinas?.[m]) room.lanMaquinas[m].aberto = false;

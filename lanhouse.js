@@ -77,7 +77,8 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     || (CHAVE ? crypto.createHash('sha256').update(`sala3d-lan|${CHAVE}`).digest('hex') : crypto.randomBytes(32).toString('hex'));
 
   const reservas = new Map(); // id -> reserva (só as de ontem para a frente ficam na memória)
-  const testes = new Map(); // "sala|c:conta" ou "sala|ip:1.2.3.4" -> { conta, fim }
+  // "sala|c:conta", "sala|ip:1.2.3.4", "sala|ap:<número do navegador>" ou "sala|pc:<resumo do PC>" -> { conta, fim }
+  const testes = new Map();
   let preco = null; // { id, valor (centavos), moeda }
   const linksPacote = new Map(); // sessão da Stripe -> url do pagamento do pacote (só na memória: some ao reiniciar)
 
@@ -140,25 +141,31 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   }
 
   // ---------------------------------------------------------- teste grátis
-  // { fim } com o teste correndo; { acabou: true } já usado (por esta conta ou por outra do mesmo IP); {} nunca usou
-  function teste(sala, conta, ip, agora = Date.now()) {
+  // marcas: ["ip:1.2.3.4", "ap:…", "pc:…"] (server.js marcasDe; só o IP, em texto, também vale)
+  const marcasDe = (m) => (Array.isArray(m) ? m : m ? [`ip:${m}`] : []).filter((x) => typeof x === 'string' && /^(ip|ap|pc):./.test(x));
+  // { fim } com o teste correndo; { acabou: true } já usado (por esta conta, ou por outra do mesmo IP ou do mesmo
+  // aparelho: { outra: 'ip' | 'ap' | 'pc' }); {} nunca usou
+  function teste(sala, conta, marcas, agora = Date.now()) {
     const c = conta ? testes.get(`${sala}|c:${conta}`) : null;
     if (c) return c.fim > agora ? { fim: c.fim } : { acabou: true };
-    if (ip && testes.has(`${sala}|ip:${ip}`)) return { acabou: true, ip: true };
+    for (const m of marcasDe(marcas)) {
+      const t = testes.get(`${sala}|${m}`);
+      if (t && t.conta !== conta) return { acabou: true, outra: m.slice(0, 2), ip: m.startsWith('ip:') };
+    }
     return {};
   }
   // começa o teste (primeiro comando ao jogo): o fim, ou null se já tinha começado ou acabado
   // ms: quanto dura (o dono escolhe no modal da lan house, config.lanhouse.testeMin); 0: teste desligado
-  function comecarTeste(sala, conta, ip, ms = TESTE_MS) {
+  function comecarTeste(sala, conta, marcas, ms = TESTE_MS) {
     if (!conta || !(ms > 0)) return null;
-    const t = teste(sala, conta, ip);
+    const t = teste(sala, conta, marcas);
     if (t.fim || t.acabou) return null;
     const fim = Date.now() + ms;
-    for (const chave of [`${sala}|c:${conta}`, ...(ip ? [`${sala}|ip:${ip}`] : [])]) {
+    for (const chave of [`${sala}|c:${conta}`, ...marcasDe(marcas).map((m) => `${sala}|${m}`)]) {
       testes.set(chave, { conta, fim });
       banco.salvarTeste({ chave, conta, fim }).catch((err) => console.warn('[lan] guardando teste', err.code || err.message));
     }
-    console.log(`[lan] ${sala}: teste grátis de ${conta}${ip ? ` (${ip})` : ''}`);
+    console.log(`[lan] ${sala}: teste grátis de ${conta} (${marcasDe(marcas).join(' ')})`);
     return fim;
   }
 
@@ -1120,7 +1127,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { ok: true, conta: lista[0].conta, maquina: MAQUINAS[maquinaDe(lista[0].maquina)] };
   }
 
-  // o dono dá outro teste grátis a uma conta: some a marca da conta e a do IP de onde ela testou
+  // o dono dá outro teste grátis a uma conta: some a marca da conta e as do IP e do aparelho de onde ela testou
   async function novoTeste(sala, conta) {
     const nome = limparNome(conta);
     if (!nomeValido(nome)) return { ok: false, erro: 'Nome de conta inválido.' };
@@ -1135,10 +1142,10 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   // Entrou alguém que ainda tem o teste grátis (nunca usou, nem pela conta nem pelo IP): o liberado "até
   // alguém novo entrar" de outra conta acaba nas máquinas desta sala, e a pessoa nova testa. Devolve as
   // máquinas que pararam ('pc', 'ps5').
-  async function chegouNovo(sala, conta, ip) {
+  async function chegouNovo(sala, conta, marcas) {
     const nome = limparNome(conta);
     if (!nome) return [];
-    const t = teste(sala, nome, ip);
+    const t = teste(sala, nome, marcas);
     if (t.fim || t.acabou) return [];
     const paradas = [...reservas.values()].filter((r) => r.status === 'aberta' && r.sala === sala && r.conta !== nome);
     if (!paradas.length) return [];
