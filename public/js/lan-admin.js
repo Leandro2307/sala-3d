@@ -472,7 +472,7 @@ export class LanAdmin {
     const conta = p.conta.trim() || 'A conta';
     const periodo = p.dias > 1 ? `todo dia, de ${dm(c.inicio)} a ${dm(c.ultimo)}` : `no dia ${dm(c.inicio)}`;
     const semStripe = this.painel && !this.painel.stripe;
-    box.innerHTML = `<p class="lanadm-explica">${esc(conta)} fica com o ${MAQ[p.maquina]} das ${hh(p.hora)} às ${hh((p.hora + p.horasDia) % 24 || 24)}, ${periodo}: <b>${c.horas} hora${c.horas > 1 ? 's' : ''}</b>.</p>
+    box.innerHTML = `<p class="lanadm-explica">${esc(conta)} fica com o ${MAQ[p.maquina]} das ${hh(p.hora)} às ${hh((p.hora + p.horasDia) % 24 || 24)}, ${periodo}: <b>${c.horas} hora${c.horas > 1 ? 's' : ''}</b>. Dia que já tiver hora reservada é pulado e entra um dia a mais no fim.</p>
       ${semStripe ? '<div class="lanadm-aviso">Pagamento desligado: falta a chave da Stripe (STRIPE_KEY) no servidor.</div>'
         : `<div class="lanadm-precos">
           <div><span>Preço cheio</span><b class="riscado">${dinheiro(c.cheio)}</b></div>
@@ -487,7 +487,9 @@ export class LanAdmin {
   msgPacote(r) {
     const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
     const ultimo = r.fim - r.horasDia * 3600_000;
-    const periodo = r.dias > 1 ? `todo dia de ${dm(r.inicio)} a ${dm(ultimo)}` : `no dia ${dm(r.inicio)}`;
+    // dia que já tinha hora de outra pessoa foi pulado (lanhouse.js pacote) e entrou um a mais no fim
+    const sem = r.pulados?.length ? ` (menos ${r.pulados.map((d) => d.split('-').reverse().slice(0, 2).join('/')).join(', ')}, que já ${r.pulados.length > 1 ? 'estavam reservados' : 'estava reservado'})` : '';
+    const periodo = r.dias > 1 ? `de ${dm(r.inicio)} a ${dm(ultimo)}${sem}` : `no dia ${dm(r.inicio)}`;
     const ate = `${diaDe(r.ate) === diaDe(this.agoraDe()) ? 'hoje' : 'amanhã'} às ${hora(r.ate)}`;
     return `Pacote ${r.maquina}${r.jogoNome ? ` (${r.jogoNome})` : ''} para ${r.conta}: ${r.horasDia} h por dia, das ${hh(r.hora)} às ${hh((r.hora + r.horasDia) % 24 || 24)}, ${periodo} (${r.horas} horas). `
       + `De ${dinheiro({ valor: r.cheio, moeda: r.moeda })} por ${dinheiro({ valor: r.valor, moeda: r.moeda })} (${Math.round(r.desconto * 100)}% de desconto)${r.parcelado ? ', dá para parcelar no cartão' : ''} ou pagar no Pix. `
@@ -501,6 +503,7 @@ export class LanAdmin {
     if (!r) { box.innerHTML = ''; return; }
     box.innerHTML = `<div class="lanadm-pac-feito">
         <b>${icon('link', 16)} Link do pagamento de ${esc(r.conta)}</b>
+        ${r.pulados?.length ? `<small>Pulou ${r.pulados.map((d) => d.split('-').reverse().slice(0, 2).join('/')).join(', ')} (já tinha hora reservada) e pôs ${r.pulados.length > 1 ? 'esses dias' : 'esse dia'} no fim.</small>` : ''}
         <small>${r.horas} horas por ${dinheiro({ valor: r.valor, moeda: r.moeda })}${r.parcelado ? ' · parcela no cartão' : ' · a sua conta da Stripe não deixou parcelar: só à vista no cartão'} ou Pix · vale até ${hora(r.ate)}${diaDe(r.ate) !== diaDe(this.agoraDe()) ? ' de amanhã' : ''}</small>
         <div class="lanadm-link">
           <input readonly value="${esc(r.url)}" aria-label="Link do pagamento do pacote">
@@ -542,7 +545,7 @@ export class LanAdmin {
     if (!r?.ok) return this.toast(r?.erro || 'Não deu para gerar o link.', 'error', 7000);
     this.pacFeito = r;
     this.renderPacLink();
-    this.toast(`Pacote de ${r.horas} h para ${r.conta} reservado: mande o link para a pessoa pagar.`, 'success', 7000);
+    this.toast(`Pacote de ${r.horas} h para ${r.conta} reservado${r.pulados?.length ? ` (pulou ${r.pulados.length} dia${r.pulados.length > 1 ? 's' : ''} já reservado${r.pulados.length > 1 ? 's' : ''})` : ''}: mande o link para a pessoa pagar.`, 'success', 7000);
     this.carregar();
   }
 

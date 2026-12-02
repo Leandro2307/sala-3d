@@ -11,7 +11,7 @@ const DIA = 86400_000;
 const MIN = 60_000;
 const AGORA = Date.UTC(2026, 11, 1, 15, 0); // 12:00 de 01/12 em Brasília
 
-async function montar(t, { semParcelar = false, fila = null } = {}) {
+async function montar(t, { semParcelar = false, fila = null, abre = 8 } = {}) {
   const real = { fetch: globalThis.fetch, now: Date.now, env: { ...process.env }, log: console.log, warn: console.warn };
   const rel = { agora: AGORA };
   Date.now = () => rel.agora;
@@ -66,7 +66,7 @@ async function montar(t, { semParcelar = false, fila = null } = {}) {
   async function ligar() {
     const lan = criar({
       banco, hashSenha: (s) => s, confereSenha: () => true, podeTentar: () => true, bloqueado: () => false,
-      configDaSala: async () => ({ lanhouse: { ligada: true, abre: 8, fecha: 24 } }),
+      configDaSala: async () => ({ lanhouse: { ligada: true, abre, fecha: 24 } }),
       jogosDaSala: async () => [{ id: 'gta', nome: 'GTA 6' }],
       filaBloqueia: () => fila,
     });
@@ -149,12 +149,18 @@ test('pago: as 60 horas viram pagas, a vez é dele só no horário e aparece com
   assert.ok(p.agenda.every((a) => a.pacote));
 });
 
-test('não monta por cima de hora de outra pessoa, no passado, nem para conta que não existe', async (t) => {
+test('dia que já tem hora de outra pessoa é pulado e entra um dia a mais no fim; não monta no passado nem para conta que não existe', async (t) => {
   const { lan } = await montar(t);
   assert.equal((await lan.marcar({ sala: 's', maquina: 'ps5', conta: 'ana', dia: '2026-12-05', hora: 21, horas: 1 })).ok, true);
-  const choque = await lan.pacote(GTA);
-  assert.equal(choque.ok, false);
-  assert.match(choque.erro, /21h do dia 05\/12 no PS5 já são de ana/);
+  const r = await lan.pacote(GTA);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(r.pulados, ['2026-12-05']);
+  assert.equal(r.horas, 60);
+  assert.equal(r.fim, Date.UTC(2026, 11, 22, 2)); // 21/12 das 20h às 23h: um dia a mais
+  // as horas de 05/12 continuam da ana, e as do pacote não passam por cima
+  assert.equal(lan.jogadorAgora('s', 'ps5', Date.UTC(2026, 11, 6, 0, 30))?.conta, 'ana');
+  assert.equal(lan.jogadorAgora('s', 'ps5', Date.UTC(2026, 11, 5, 23, 30)), null); // 05/12 20h: ninguém (pulado)
+  await lan.cancelarPacote('s', r.id);
   assert.equal((await lan.pacote({ ...GTA, hora: 10 })).ok, false); // 10h de hoje já passou
   assert.equal((await lan.pacote({ ...GTA, conta: 'ninguem' })).ok, false);
   assert.equal((await lan.pacote({ ...GTA, dia: '2026-12-30' })).ok, false); // começa longe demais
@@ -242,7 +248,34 @@ test('pacote do cliente que começa agora respeita a fila e não pega hora de ou
   const agora = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-01', hora: 12, horasDia: 2, dias: 30 });
   assert.match(agora.erro, /ana é o 1º da fila/);
   assert.equal((await lan.marcar({ sala: 's', maquina: 'ps5', conta: 'ana', dia: '2026-12-03', hora: 15, horas: 1 })).ok, true);
-  const choque = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 14, horasDia: 2, dias: 30 });
-  assert.match(choque.erro, /As 15h do dia 03\/12 já estão reservadas/);
-  assert.doesNotMatch(choque.erro, /ana/); // não mostra de quem é
+  // a prévia (sem login) já mostra que 03/12 sai e entra um dia a mais no fim (01/01), sem dizer de quem é a hora
+  const pv = await post('/lan/pacote', { previa: true, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 14, horasDia: 2, dias: 30 });
+  assert.equal(pv.ok, true, JSON.stringify(pv));
+  assert.deepEqual(pv.pulados, ['2026-12-03']);
+  assert.equal(pv.primeiro, '2026-12-02');
+  assert.equal(pv.ultimo, '2027-01-01');
+  assert.equal(pv.horas, 60);
+  assert.equal(pv.valor, 48000);
+  assert.doesNotMatch(JSON.stringify(pv), /ana/);
+  assert.equal((await lan.painel('s', AGORA)).pacotes.length, 0, 'a prévia não segura nada');
+  const r = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 14, horasDia: 2, dias: 30 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.horas, 60);
+});
+
+test('12 h por dia a partir das 18h vão até as 6h do dia seguinte (sala aberta 24 h)', async (t) => {
+  const { lan, post } = await montar(t, { abre: 0 });
+  const { token } = await post('/lan/conta', { nome: 'rodrigo', senha: 'senha123' });
+  const pv = await post('/lan/pacote', { previa: true, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 18, horasDia: 12, dias: 5 });
+  assert.equal(pv.ok, true, JSON.stringify(pv));
+  assert.equal(pv.horas, 60);
+  assert.equal(pv.inicio, Date.UTC(2026, 11, 2, 21)); // 02/12 18h
+  assert.equal(pv.fim, Date.UTC(2026, 11, 7, 9)); // 07/12 6h (o 5º dia começa 06/12 18h)
+  const r = await post('/lan/pacote', { token, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 18, horasDia: 12, dias: 5 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal((await lan.painel('s', AGORA)).pacotes[0].horas, 60);
+  assert.equal((await lan.painel('s', AGORA)).pacotes[0].fim, Date.UTC(2026, 11, 7, 9));
+  // fechando à meia-noite não dá: passa do horário
+  const { post: post2 } = await montar(t);
+  assert.match((await post2('/lan/pacote', { previa: true, sala: 's', maquina: 'ps5', dia: '2026-12-02', hora: 18, horasDia: 12, dias: 5 })).erro, /passa do horário/);
 });

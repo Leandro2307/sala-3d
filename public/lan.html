@@ -520,19 +520,48 @@
       $('#pac-horas').innerHTML = opcoes(faixa(hMin, c.maxHorasDia), pac.horasDia, (n) => `${n} h`);
       $('#pac-dias').innerHTML = opcoes(faixa(dMin, c.maxDias), pac.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`);
     }
-    const p = dados.preco;
-    const n = pac.horasDia * pac.dias;
-    const unidade = p ? Math.round(p.valor * (1 - c.desconto)) : 0;
-    const ultimo = somaDias(pac.dia, pac.dias - 1);
     const dia24 = c.abre <= 0 && c.fecha >= 24;
     const passa = !horas.length || (!dia24 && pac.hora + pac.horasDia > c.fecha);
-    const periodo = pac.dias > 1 ? `de ${dataBr(pac.dia).slice(0, 5)} a ${dataBr(ultimo).slice(0, 5)}` : `em ${dataBr(pac.dia).slice(0, 5)}`;
-    $('#pac-resumo').innerHTML = passa
-      ? `A sala aluga até as ${hh(c.fecha % 24)}: comece mais cedo ou com menos horas por dia.`
-      : `${n} horas · ${periodo}, das ${hh(pac.hora)} às ${hh((pac.hora + pac.horasDia) % 24)}${p ? ` · <s>${dinheiro(p.valor * n, p.moeda)}</s> <b>${dinheiro(unidade * n, p.moeda)}</b> (${dinheiro(unidade, p.moeda)} a hora)` : ''}`;
     const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
-    $('#pac-pagar').disabled = passa || !!faltaJogo || !dados.pagar;
-    $('#pac-pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : p ? `Pagar ${dinheiro(unidade * n, p.moeda)}` : 'Pagar combo';
+    const botao = $('#pac-pagar');
+    const parar = (txt) => {
+      $('#pac-resumo').textContent = txt;
+      botao.disabled = true;
+      botao.textContent = !conta ? 'Entre para pagar' : 'Pagar combo';
+    };
+    if (passa) return parar(`A sala aluga até as ${hh(c.fecha % 24)}: comece mais cedo ou com menos horas por dia.`);
+    // a prévia do servidor: os dias que entram (o dia que já tem hora reservada é pulado e entra um a mais no fim)
+    const pedido = { dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias };
+    const k = JSON.stringify([maquina, pedido]);
+    const pv = pacPrevia?.k === k ? pacPrevia.r : null;
+    if (!pv || Date.now() - pacPrevia.em > 30_000) pedirPrevia(k, pedido);
+    if (!pv) return parar('Conferindo os dias livres…');
+    if (!pv.ok) return parar(pv.erro || 'Não deu para conferir os dias agora.');
+    const dc = (d) => dataBr(d).slice(0, 5);
+    const periodo = pv.primeiro === pv.ultimo ? `em ${dc(pv.primeiro)}` : `de ${dc(pv.primeiro)} a ${dc(pv.ultimo)}`;
+    const vira = pac.hora + pac.horasDia > 24 ? ' do dia seguinte' : '';
+    // os dias pulados (já tinham hora reservada): antes do 1º, o combo só começa depois; no meio, entra um dia a mais no fim
+    const antes = pv.pulados.filter((d) => d < pv.primeiro);
+    const meio = pv.pulados.filter((d) => d > pv.primeiro);
+    const pula = (antes.length ? ` · ${antes.map(dc).join(', ')} já ${antes.length > 1 ? 'têm' : 'tem'} reserva nesse horário, então começa em ${dc(pv.primeiro)}` : '')
+      + (meio.length ? ` · sem ${meio.map(dc).join(', ')} (já reservado), com ${meio.length > 1 ? `${meio.length} dias` : 'um dia'} a mais no fim` : '');
+    const preco = pv.valor != null ? ` · <s>${dinheiro(pv.cheio, pv.moeda)}</s> <b>${dinheiro(pv.valor, pv.moeda)}</b> (${dinheiro(pv.unidade, pv.moeda)} a hora)` : '';
+    $('#pac-resumo').innerHTML = `${pv.horas} horas · ${periodo}, das ${hh(pac.hora)} às ${hh((pac.hora + pac.horasDia) % 24)}${vira}${pula}${preco}`;
+    botao.disabled = !!faltaJogo || !dados.pagar;
+    botao.textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : pv.valor != null ? `Pagar ${dinheiro(pv.valor, pv.moeda)}` : 'Pagar combo';
+  }
+  // pede a prévia ao servidor (uma de cada vez, a última escolha vale)
+  let pacPrevia = null;
+  let previaTimer = 0;
+  function pedirPrevia(k, pedido) {
+    clearTimeout(previaTimer);
+    previaTimer = setTimeout(async () => {
+      const r = await post('/lan/pacote', { previa: true, sala, maquina, token: conta?.token, ...pedido });
+      // a pessoa mudou alguma coisa enquanto isso: essa resposta já não vale
+      if (JSON.stringify([maquina, { dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias }]) !== k) return;
+      pacPrevia = { k, r, em: Date.now() };
+      desenharPacote();
+    }, 200);
   }
   for (const [id, k] of [['#pac-dia', 'dia'], ['#pac-hora', 'hora'], ['#pac-horas', 'horasDia'], ['#pac-dias', 'dias']]) {
     $(id).addEventListener('change', (e) => {
