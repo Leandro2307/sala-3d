@@ -5155,6 +5155,10 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .lanadm-chips.centro { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
 .lanadm-chips button { height: 38px; padding: 0 8px; border-radius: 10px; font-size: 13.5px; font-weight: 600; }
 .lanadm-chips button.largo { grid-column: span 2; }
+/* as 24 horas do "Dia e hora" (várias de uma vez): apagadas as que já passaram ou já são de alguém */
+.lanadm-chips.horas { grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); }
+.lanadm-chips button:disabled { opacity: 0.32; cursor: not-allowed; text-decoration: line-through; }
+.lanadm-chips button:disabled:hover { background: rgba(255, 255, 255, 0.04); }
 .lanadm-explica { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgba(110, 231, 200, 0.07); color: #bdf5e6; font-size: 13px; line-height: 1.45; }
 .lanadm-form .primary.block { height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; }
 .lanadm-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
