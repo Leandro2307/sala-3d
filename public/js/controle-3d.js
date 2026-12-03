@@ -142,6 +142,13 @@ export class Controle3D {
     });
   }
 
+  // o mouse no teste (com o ponteiro preso): o analógico direito inclina para onde ele anda
+  mexerMouse(dx, dy) {
+    const o = (this.olhar ??= { x: 0, y: 0 });
+    o.x = THREE.MathUtils.clamp(o.x + dx * 0.04, -1, 1);
+    o.y = THREE.MathUtils.clamp(o.y + dy * 0.04, -1, 1);
+  }
+
   destruir() {
     this.vivo = false;
     cancelAnimationFrame(this.quadro);
@@ -254,6 +261,10 @@ export class Controle3D {
     const real = (id) => on(id) || tem(id, 'mt-escolhida') || tem(id, 'mt-sob');
     const seg = (k) => 1 - Math.exp(-k * dt); // aproximação suave, independente do fps
     const { pecas } = tudo;
+    if (this.olhar) { // o mouse parou: o analógico volta
+      this.olhar.x *= 1 - seg(9);
+      this.olhar.y *= 1 - seg(9);
+    }
 
     // gatilhos e ombros: o controle vem para a frente (o topo na nossa direção) e vira para o lado
     const ombros = GATILHOS.filter(real);
@@ -286,8 +297,9 @@ export class Controle3D {
       else if (nome === 'b4' || nome === 'b5') g.position.y = g.userData.y0 - p.fundo * 0.018;
       else if (nome.startsWith('stick')) {
         const s = nome === 'stickL' ? 'l' : 'r';
-        const ax = (on(`${s}x+`) ? 1 : 0) - (on(`${s}x-`) ? 1 : 0);
-        const ay = (on(`${s}y+`) ? 1 : 0) - (on(`${s}y-`) ? 1 : 0);
+        const m = s === 'r' && this.olhar ? this.olhar : { x: 0, y: 0 };
+        const ax = THREE.MathUtils.clamp((on(`${s}x+`) ? 1 : 0) - (on(`${s}x-`) ? 1 : 0) + m.x, -1, 1);
+        const ay = THREE.MathUtils.clamp((on(`${s}y+`) ? 1 : 0) - (on(`${s}y-`) ? 1 : 0) + m.y, -1, 1);
         p.rx += (ay * 0.42 - p.rx) * seg(16);
         p.ry += (ax * 0.42 - p.ry) * seg(16);
         g.rotation.set(p.rx, p.ry, 0);
@@ -321,7 +333,8 @@ export class Controle3D {
       this.pontos[i].setAttribute('cy', y.toFixed(1));
       // o analógico andando acende o rótulo dele (as direções não têm rótulo próprio)
       const s = r.id === 'b10' ? 'l' : r.id === 'b11' ? 'r' : null;
-      r.el.classList.toggle('mt-eixo', !!s && ['x-', 'x+', 'y-', 'y+'].some((d) => this.marca[s + d]?.classList.contains('mt-on')));
+      const mouse = s === 'r' && this.olhar && Math.hypot(this.olhar.x, this.olhar.y) > 0.15;
+      r.el.classList.toggle('mt-eixo', !!s && (mouse || ['x-', 'x+', 'y-', 'y+'].some((d) => this.marca[s + d]?.classList.contains('mt-on'))));
       const ativo = ['mt-on', 'mt-sob', 'mt-escolhida', 'mt-eixo'].some((c) => r.el.classList.contains(c));
       this.caminhos[i].classList.toggle('mt-ativo', ativo);
       this.pontos[i].classList.toggle('mt-ativo', ativo);

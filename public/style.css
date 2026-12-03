@@ -4784,7 +4784,7 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .mt-p.mt-escolhida circle, .mt-p.mt-escolhida rect, .mt-p.mt-escolhida path { fill: #f59e0b; stroke: #fde68a; }
 .mt-svg text { font-family: inherit; pointer-events: none; }
 /* o DualSense em 3D (controle-3d.js): o canvas no meio, os rótulos em volta ligados às peças por linhas */
-.mt-3d { position: relative; width: 100%; height: min(58vh, 520px); min-height: 340px; user-select: none; }
+.mt-3d { position: relative; width: 100%; height: min(calc(100vh - 450px), 520px); min-height: 300px; user-select: none; }
 .mt-3d-palco, .mt-3d-palco canvas, .mt-3d-linhas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .mt-3d-palco canvas { touch-action: none; }
 .mt-3d-carrega { display: grid; place-items: center; height: 100%; color: rgba(255, 236, 246, 0.55); font-size: 13px; animation: mt-3d-pulsa 1.2s ease-in-out infinite alternate; }
@@ -4806,6 +4806,20 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .mt-r3d.mt-on, .mt-r3d.mt-eixo { border-color: #ffd0e3; background: #ff3d8b; color: #fff; }
 .mt-r3d.mt-on .mt-r3d-g, .mt-r3d.mt-eixo .mt-r3d-g { background: rgba(0, 0, 0, 0.25); }
 .mt-r3d.mt-escolhida { border-color: #fff1dc; background: #ffb86b; color: #1b1230; }
+/* o campo de teste e a faixa grande do F8 (com o mouse preso não dá para clicar em nada) */
+.mt-testar { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 18px; border: 2px dashed rgba(255, 61, 139, 0.55); border-radius: 14px; background: rgba(255, 61, 139, 0.08); color: #fff; font: inherit; text-align: left; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.mt-testar:hover { border-style: solid; border-color: #ff3d8b; background: rgba(255, 61, 139, 0.16); }
+.mt-testar-ic { font-size: 28px; }
+.mt-testar b { display: block; font-size: 15px; }
+.mt-testar small { color: rgba(255, 236, 246, 0.65); font-size: 12.5px; }
+.mt-em-teste .mt-testar { display: none; }
+.mt-faixa { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 28px; border: 2px solid #ff3d8b; border-radius: 16px; background: rgba(18, 10, 34, 0.94); color: #fff; box-shadow: 0 10px 40px rgba(255, 61, 139, 0.35); pointer-events: none; animation: mt-faixa-entra 0.25s ease-out; }
+.mt-faixa[hidden] { display: none; }
+.mt-faixa b { color: #ffb86b; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; }
+.mt-faixa span { font-size: 26px; font-weight: 800; white-space: nowrap; }
+.mt-faixa kbd { display: inline-block; margin: 0 4px; padding: 2px 12px; border: 1px solid #d9d3e6; border-bottom: 4px solid #a89fbd; border-radius: 9px; background: linear-gradient(#ffffff, #ece8f4); color: #1b1230; font: inherit; font-size: 24px; }
+@keyframes mt-faixa-entra { from { opacity: 0; transform: translateY(-8px); } }
+.mt-em-teste .mt-3d-rotulos, .mt-em-teste .mt-3d-palco canvas { cursor: none; }
 .mt-r3d .mt-cor-b0 { color: #7cb8ff; } .mt-r3d .mt-cor-b1 { color: #ff7a85; } .mt-r3d .mt-cor-b2 { color: #ff9bd8; } .mt-r3d .mt-cor-b3 { color: #5fe3b4; }
 .mt-g, .mt-t-nome { text-anchor: middle; }
 .mt-g { fill: #f1f3f8; font-size: 15px; font-weight: 700; }

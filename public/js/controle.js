@@ -161,6 +161,8 @@ export class Controle {
     document.addEventListener('pointerlockchange', () => {
       const j = this.jogo;
       if (!j || document.pointerLockElement === j.video) return;
+      // o mouse preso no teste do painel de teclas (mapa-teclas.js), não no jogo
+      if ('travaTeste' in document.documentElement.dataset) return;
       // fui eu (o jogo mostrou o cursor: ver cursorLivre)
       if (this.soltandoPonteiro || this.livre) {
         this.soltandoPonteiro = false;

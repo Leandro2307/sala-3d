@@ -417,10 +417,50 @@ export class MapaTeclasPainel {
     this.acesas = new Map(); // entrada apertada -> ação (o teste ao vivo)
     this.teclaDesce = (e) => this.tecla(e, true);
     this.teclaSobe = (e) => this.tecla(e, false);
+    this.testando = false;
+    // o campo de teste: com o mouse preso, os botões, a rodinha e o movimento dele vão para o controle
+    const BOTOES = ['MouseLeft', 'MouseMiddle', 'MouseRight', 'MouseX1', 'MouseX2'];
+    const parar = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+    this.mouseTeste = (e) => {
+      if (!this.testando) return;
+      parar(e);
+      const ent = BOTOES[e.button];
+      if (ent) this.testarEntrada(ent, e.type === 'mousedown');
+    };
+    this.rodaTeste = (e) => {
+      if (!this.testando) return;
+      parar(e);
+      if (!e.deltaY) return;
+      const ent = e.deltaY > 0 ? 'RodaBaixo' : 'RodaCima';
+      this.testarEntrada(ent, true);
+      clearTimeout(this.rodaSolta);
+      this.rodaSolta = setTimeout(() => this.testarEntrada(ent, false), 180);
+    };
+    this.moveTeste = (e) => {
+      if (!this.testando) return;
+      e.stopImmediatePropagation();
+      if (document.pointerLockElement) this.c3d?.mexerMouse(e.movementX, e.movementY);
+    };
+    this.cliqueTeste = (e) => { if (this.testando) parar(e); };
+    // o ponteiro soltou (F8, Esc ou trocou de janela): o teste acaba
+    this.travaMudou = () => {
+      if (document.pointerLockElement) {
+        this.travou = true;
+        return;
+      }
+      if (this.testando && !this.travou) return; // (ainda não tinha prendido)
+      if (this.testando) this.sairTeste(); // já sem a trava: ele mesmo desliga isto
+      else {
+        document.removeEventListener('pointerlockchange', this.travaMudou);
+        delete document.documentElement.dataset.travaTeste;
+      }
+    };
     mapaTeclas.ouvir(() => { if (this.aberto) this.atualizar(); });
     // clique no fundo escuro: o foco não sai do painel (fora dele, o controle.js mandaria as teclas
     // para o jogo, ver o [role="dialog"] de lá)
     raiz.addEventListener('pointerdown', (e) => { if (e.target === raiz) e.preventDefault(); });
+    // o clique direito é o L2: no painel ele nunca abre o menu do navegador
+    raiz.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   abrir(layout = 'ps5') {
@@ -438,6 +478,7 @@ export class MapaTeclasPainel {
 
   fechar() {
     if (!this.aberto) return;
+    this.sairTeste();
     this.aberto = false;
     this.pegando = null;
     removeEventListener('keydown', this.teclaDesce, true);
@@ -482,10 +523,12 @@ export class MapaTeclasPainel {
         <h2 id="mt-titulo">Teclas do controle <small>${l === 'switch' ? 'Switch' : 'PS5'}</small></h2>
         <button type="button" class="mt-x" data-fechar aria-label="Fechar">✕</button>
       </header>
-      <p class="mt-sub">Para trocar, clique num botão do desenho ou da lista e aperte a nova tecla (vale clique do mouse e rodinha).</p>
+      <p class="mt-sub">Para trocar, clique num botão do controle ou da lista e aperte a nova tecla (vale clique do mouse e rodinha). Para ver o que cada tecla e o mouse apertam, use o campo de teste.</p>
       <div class="mt-corpo">
         <div class="mt-desenho">${l === 'ps5' ? '<div class="mt-3d"></div>' : desenho(l)}
           <div class="mt-teste"><span class="mt-teste-tit">Teste</span><p class="mt-aviso" aria-live="polite">Aperte qualquer tecla para ver qual botão ela aperta.</p></div>
+          <button type="button" class="mt-testar" data-testar><span class="mt-testar-ic" aria-hidden="true">🎮</span><span><b>Clique aqui para testar com teclado e mouse</b><small>os cliques, a rodinha e o movimento do mouse também acendem o controle</small></span></button>
+          <div class="mt-faixa" hidden><b>Testando o controle</b><span>Aperte <kbd>F8</kbd> para sair</span></div>
         </div>
         <div class="mt-rolar">${html}</div>
       </div>
@@ -506,6 +549,7 @@ export class MapaTeclasPainel {
     </div>`;
     const r = this.raiz;
     r.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', () => this.fechar()));
+    r.querySelector('[data-testar]').addEventListener('click', () => this.entrarTeste());
     r.querySelector('[data-restaurar]').addEventListener('click', () => {
       mapaTeclas.restaurar();
       this.avisar('Tudo de volta ao padrão.');
@@ -707,37 +751,95 @@ export class MapaTeclasPainel {
     this.raiz.querySelectorAll(`.mt-p[data-acao="${CSS.escape(id)}"]`).forEach((x) => x.classList.add(escolhida ? 'mt-escolhida' : 'mt-on'));
   }
 
-  // o teclado inteiro fica com o painel enquanto ele está aberto (nada vai para o jogo)
+  // o teclado inteiro fica com o painel enquanto ele está aberto (nada vai para o jogo). O Tab também:
+  // ele é o L1 e acende o controle como as outras (pedido do usuário em 2026-12-03)
   tecla(e, desce) {
     if (!this.aberto) return;
-    // o Tab anda pelos botões do painel (fora da hora de pegar a tecla)
-    if (!this.pegando && e.code === 'Tab') {
-      e.stopImmediatePropagation();
-      return;
-    }
     e.preventDefault();
     e.stopImmediatePropagation();
     if (this.pegando) {
       if (desce && !e.repeat) this.atribuir(e.code);
       return;
     }
-    // Esc solto: fecha (se o Esc está mapeado, ele acende antes, no teste)
-    if (desce) {
-      if (e.repeat) return;
-      const id = mapaTeclas.acao(e.code);
-      if (mapaTeclas.trocaCarro(e.code)) this.avisar(`${nomeEntrada(e.code)} → troca a pé / no carro`);
-      else if (id) {
-        this.acesas.set(e.code, id);
-        this.acender(id);
-        this.avisar(`${nomeEntrada(e.code)} → ${rotulo(id, this.layout)}`);
-      } else if (e.code === 'Escape') this.fechar();
-      else this.avisar(`${nomeEntrada(e.code)} não aperta nada no controle (vai como tecla para o jogo).`);
+    if (e.code === 'F8' && this.testando) {
+      if (desce) this.sairTeste();
       return;
     }
-    const id = this.acesas.get(e.code);
-    this.acesas.delete(e.code);
+    if (desce && e.repeat) return;
+    // Esc solto (fora do teste): fecha (se o Esc está mapeado, ele acende, no teste)
+    if (desce && e.code === 'Escape' && !this.testando && !mapaTeclas.acao('Escape') && !mapaTeclas.trocaCarro('Escape')) {
+      this.fechar();
+      return;
+    }
+    this.testarEntrada(e.code, desce);
+  }
+
+  // uma tecla, botão do mouse ou dente da rodinha desceu ou subiu: acende o botão do controle dela
+  testarEntrada(ent, desce) {
+    if (desce) {
+      const id = mapaTeclas.acao(ent);
+      if (mapaTeclas.trocaCarro(ent)) this.avisar(`${nomeEntrada(ent)} → troca a pé / no carro`);
+      else if (id) {
+        this.acesas.set(ent, id);
+        this.acender(id);
+        this.avisar(`${nomeEntrada(ent)} → ${rotulo(id, this.layout)}`);
+      } else this.avisar(`${nomeEntrada(ent)} não aperta nada no controle (vai como ${/^Roda/.test(ent) ? 'rodinha' : /^Mouse/.test(ent) ? 'clique' : 'tecla'} para o jogo).`);
+      return;
+    }
+    const id = this.acesas.get(ent);
+    this.acesas.delete(ent);
     if (id && ![...this.acesas.values()].includes(id)) {
       this.raiz.querySelectorAll(`.mt-p.mt-on[data-acao="${CSS.escape(id)}"]`).forEach((x) => x.classList.remove('mt-on'));
     }
+  }
+
+  // o campo de teste: prende o mouse no desenho (como no jogo) e tudo vai para o controle até o F8
+  entrarTeste() {
+    if (this.testando || !this.aberto) return;
+    this.testando = true;
+    const r = this.raiz;
+    r.querySelector('.mt-card').classList.add('mt-em-teste');
+    r.querySelector('.mt-faixa').hidden = false;
+    r.querySelector('.mt-card').focus();
+    this.avisar('Aperte as teclas, clique e mexa o mouse. F8 sai do teste.');
+    addEventListener('mousedown', this.mouseTeste, true);
+    addEventListener('mouseup', this.mouseTeste, true);
+    addEventListener('click', this.cliqueTeste, true);
+    addEventListener('auxclick', this.cliqueTeste, true);
+    addEventListener('wheel', this.rodaTeste, { capture: true, passive: false });
+    addEventListener('mousemove', this.moveTeste, true);
+    document.addEventListener('pointerlockchange', this.travaMudou);
+    // a sala (controle.js) não pode achar que foi o mouse do jogo que soltou (ela mandaria um Esc)
+    document.documentElement.dataset.travaTeste = '';
+    this.travou = false;
+    try {
+      const p = r.querySelector('.mt-desenho').requestPointerLock();
+      p?.catch?.(() => {}); // sem a trava, o teste funciona igual (o movimento do mouse é que não conta)
+    } catch { /* idem */ }
+  }
+
+  sairTeste() {
+    if (!this.testando) return;
+    this.testando = false;
+    removeEventListener('mousedown', this.mouseTeste, true);
+    removeEventListener('mouseup', this.mouseTeste, true);
+    removeEventListener('wheel', this.rodaTeste, { capture: true });
+    removeEventListener('mousemove', this.moveTeste, true);
+    // o clique que vem depois do mouseup ainda é do teste: só sai no próximo quadro
+    setTimeout(() => {
+      removeEventListener('click', this.cliqueTeste, true);
+      removeEventListener('auxclick', this.cliqueTeste, true);
+    }, 0);
+    for (const ent of [...this.acesas.keys()]) if (/^(Mouse|Roda)/.test(ent)) this.testarEntrada(ent, false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    else {
+      document.removeEventListener('pointerlockchange', this.travaMudou);
+      delete document.documentElement.dataset.travaTeste;
+    }
+    const r = this.raiz;
+    r.querySelector('.mt-card')?.classList.remove('mt-em-teste');
+    const f = r.querySelector('.mt-faixa');
+    if (f) f.hidden = true;
+    this.avisar('Teste encerrado. Clique no campo de teste para testar de novo.');
   }
 }
