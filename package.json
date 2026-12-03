@@ -29,6 +29,7 @@
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "socket.io": "^4.8.4",
+    "tesseract.js": "^5.1.1",
     "three": "^0.186.1"
   }
 }

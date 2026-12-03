@@ -9,6 +9,7 @@ import { EscolherPersonagem } from './escolher-personagem.js';
 import { CatalogoJogos } from './catalogo-jogos.js';
 import { PcJogos } from './pc-jogos.js';
 import { Ps5Nativo, temPs5Nativo } from './ps5-nativo.js';
+import { SavesPs5 } from './saves-ps5.js';
 import { Dublagem } from './voz-universal.js';
 import { precisaOferecer, oferecerAluguel } from './oferta-aluguel.js';
 import { LanAdmin } from './lan-admin.js';
@@ -1801,6 +1802,10 @@ function bindSocket() {
     guardarPasse(state.room, passe);
   });
   socket.on('lan', aplicarLan);
+  // o PC da casa: trocar o save do GTA 6 (saves-lan.js no servidor)
+  socket.on('saves-trabalho', (m) => trabalhoDeSaves(m).catch((err) => socket.emit('saves-feito', { id: m?.id, erros: [String(err?.message || err)] })));
+  // um aviso da lan house só para esta pessoa (o save salvo, faltam 10 min…)
+  socket.on('lan-aviso', (m) => { if (m?.texto) toast(String(m.texto), m.tipo || 'info', 10000); });
   // chegou alguém novo: o liberado "até alguém novo" acabou e a pessoa nova testa
   socket.on('lan-novo', (m) => {
     const maqs = (m?.maquinas || []).map((x) => MAQUINAS_LAN[x]).filter(Boolean).join(' e ');
@@ -3348,6 +3353,19 @@ const ps5Nativo = new Ps5Nativo({
     alternar: () => alternarDublagem(),
   },
 });
+// Os saves do combo do GTA 6 (saves-ps5.js, pedido de 2026-12-03): na virada da vez o servidor pede e este PC
+// salva o jogo de quem saiu e carrega o de quem chega, lendo a imagem do PS5
+const savesPs5 = new SavesPs5({ ps5: ps5Nativo, onEvento: (texto, dados) => diagJogo.evento(texto, dados) });
+async function trabalhoDeSaves(m) {
+  if (!m?.id) return;
+  if (!ps5Nativo.noAr) return socket.emit('saves-feito', { id: m.id, erros: ['o PS5 direto não está no ar neste PC'] });
+  const quem = [m.salvar ? `salvar ${m.sai}` : '', m.carregar ? `carregar ${m.carregar.geral ? 'o geral' : m.entra}` : ''].filter(Boolean).join(' e ');
+  toast(`Saves do GTA 6: ${quem}. O controle de quem joga fica parado até acabar.`, 'info', 6000);
+  const res = await savesPs5.executar({ salvar: m.salvar, carregar: m.carregar });
+  socket.emit('saves-feito', { id: m.id, ...res });
+  if (res.erros?.length) toast(`Saves do GTA 6: ${res.erros.join('; ')}`, 'error', 15000);
+  else toast(`Saves do GTA 6 prontos${res.salvo ? ` (${m.sai}: ${res.salvo.data})` : ''}.`, 'success', 6000);
+}
 
 // ------------------------------------------------------------------ o som do PS5 no relatório
 // A cada 2 s: os pacotes de som que chegam da ponte, o tocador (buffer, faltas), quantas vezes o

@@ -1042,6 +1042,13 @@ export class Ps5Nativo {
   // ev: { t: 'pad', b, lx, ly, rx, ry, lt, rt, tp?, m? } (já validado em controle.js)
   pad(ev, livre = false) {
     this.ultimoPad = performance.now();
+    // o PC da casa trocando o save do GTA 6 (saves-ps5.js): nada de ninguém chega ao PS5, só os toques daqui
+    if (this.preso) {
+      this.padSolto = true;
+      this.ultimaMsgPad = { tipo: 'pad', b: 0, lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, t0x: -1, t0y: -1, t1x: -1, t1y: -1 };
+      this.mandar({ ...this.ultimaMsgPad, b: this.toque });
+      return;
+    }
     const tp = Array.isArray(ev.tp) && ev.tp.length === 4 ? ev.tp : [-1, -1, -1, -1];
     const m = Array.isArray(ev.m) && ev.m.length === 10 ? ev.m : null;
     this.padSolto = !ev.b && !ev.lx && !ev.ly && !ev.rx && !ev.ry && !ev.lt && !ev.rt && tp[0] < 0 && tp[2] < 0 && !m;
@@ -1077,6 +1084,29 @@ export class Ps5Nativo {
     if (m) [msg.gx, msg.gy, msg.gz, msg.ax, msg.ay, msg.az, msg.ox, msg.oy, msg.oz, msg.ow] = m;
     this.ultimaMsgPad = msg;
     this.mandar(this.toque ? { ...msg, b: msg.b | this.toque } : msg);
+  }
+
+  // saves-ps5.js: prende (ou solta) o controle de todos enquanto o PC da casa salva e carrega
+  prenderJogador(on) {
+    this.preso = !!on;
+    if (on) {
+      this.pararMapa();
+      this.ultimaMsgPad = { tipo: 'pad', b: 0, lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, t0x: -1, t0y: -1, t1x: -1, t1y: -1 };
+      this.mandar(this.ultimaMsgPad);
+    }
+  }
+
+  // saves-ps5.js: o próximo quadro do PS5 numa tela (canvas) de até maxW de largura; null sem imagem em 3 s
+  quadroAgora(maxW = 1920) {
+    if (!this.fonte) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const pedido = { maxW, resolve };
+      (this.pedidosQuadro ??= []).push(pedido);
+      setTimeout(() => {
+        const i = this.pedidosQuadro.indexOf(pedido);
+        if (i >= 0) { this.pedidosQuadro.splice(i, 1); resolve(null); }
+      }, 3000);
+    });
   }
 
   // um toque curto daqui por cima do que quem joga segura (o pad() de quem joga mantém o bit até soltar)
@@ -1120,6 +1150,15 @@ export class Ps5Nativo {
 
   // um quadro do PS5 durante o mapa: o que está na tela (a lista do menu, o jogo ou nenhum dos dois: o mapa)
   olhar(frame) {
+    if (this.pedidosQuadro?.length) {
+      const fw0 = frame.displayWidth, fh0 = frame.displayHeight;
+      for (const p of this.pedidosQuadro.splice(0)) {
+        const w = Math.min(p.maxW, fw0), h = Math.round((w * fh0) / fw0);
+        const c = new OffscreenCanvas(w, h);
+        c.getContext('2d', { willReadFrequently: true }).drawImage(frame, 0, 0, w, h);
+        p.resolve(c);
+      }
+    }
     const agora = performance.now();
     if (!this.mapa) return; // fora do mapa a imagem não aperta nada (passoMapa): nem olha
     if (agora - (this.olhouEm || 0) < OLHAR_MS) return;

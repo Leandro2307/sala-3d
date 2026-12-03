@@ -424,6 +424,11 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     for (const m of movs.values()) if (m.sala === sala && m.conta === conta && m.status === 'ok') s += m.delta;
     return s;
   };
+  // cliente do combo do GTA 6: comprou o combo ou o dono pôs as 60 h de uma vez (saves-lan.js)
+  const comprouCombo = (sala, conta) => {
+    for (const m of movs.values()) if (m.sala === sala && m.conta === conta && m.status === 'ok' && (m.motivo === 'compra' || m.motivo === 'dono') && m.delta >= PACOTE_MIN_HORAS) return true;
+    return false;
+  };
   // cria o movimento na memória já (o saldo muda na hora, antes de qualquer await: dois pedidos juntos não gastam a
   // mesma hora) e devolve para guardar
   const novoMov = (dados) => {
@@ -1581,5 +1586,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

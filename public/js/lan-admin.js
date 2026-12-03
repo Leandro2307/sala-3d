@@ -148,6 +148,7 @@ export class LanAdmin {
     this.renderAba(aba);
     if (aba === 'liberar' && this.lib.maquina === 'pc') this.carregarJogos();
     if (aba === 'pacote' && this.pac.maquina === 'pc') this.carregarJogos();
+    if (aba === 'saves') this.carregarSaves();
   }
 
   // o servidor mandou o 'lan' ou a sala mudou (main.js): o que depende disso desenha de novo
@@ -204,7 +205,7 @@ export class LanAdmin {
   render() {
     this.renderTopo();
     this.irPara(this.aba);
-    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'ajustes']) if (a !== this.aba) this.renderAba(a);
+    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
   }
 
   renderTopo() {
@@ -240,6 +241,7 @@ export class LanAdmin {
       this.renderContas();
       this.renderBanco();
     } else if (aba === 'agenda') s.innerHTML = this.htmlAgenda();
+    else if (aba === 'saves') s.innerHTML = this.htmlSaves();
     else if (aba === 'ajustes') {
       s.innerHTML = this.htmlAjustes();
       this.renderTestes();
@@ -717,6 +719,101 @@ export class LanAdmin {
     </div>`;
   }
 
+  // ---------------------------------------------------------------- saves do combo do GTA 6 (saves-lan.js)
+  // Na virada da vez do PS5 o PC da casa salva o jogo de quem sai por cima do save dele e carrega o de quem
+  // chega (ou o geral). Aqui o dono marca o save geral, quem tem save (e a data) e vê o que aconteceu.
+  async carregarSaves() {
+    const r = await this.emitir('lan-saves');
+    if (!r?.ok) return;
+    this.sav = r;
+    if (this.aba === 'saves' && !this.$('[data-aba-corpo="saves"]')?.contains(document.activeElement)) this.renderAba('saves');
+  }
+
+  htmlSaves() {
+    const v = this.sav;
+    if (!v) return '<small class="lanadm-nada">Carregando…</small>';
+    const quando = (ms) => (ms ? `${diaDe(ms) === diaDe(this.agoraDe()) ? 'hoje' : new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })} ${hora(ms)}` : '');
+    const contas = v.contas.length
+      ? `<ul class="lanadm-lista">${v.contas.map((c) => `<li>
+          <span class="lanadm-nome"><b>${esc(c.conta)}</b><small>${c.data ? `save de <b>${esc(c.data)}</b>${c.nome ? ` · ${esc(c.nome)}` : ''}` : 'ainda sem save: no fim da 1ª vez vai num espaço vazio'}${c.em ? ` · ${quando(c.em)}` : ''}</small></span>
+          <button type="button" class="ghost-btn small" data-acao="sav-editar" data-conta="${esc(c.conta)}" data-data="${esc(c.data || '')}">Editar</button>
+          <button type="button" class="ghost-btn small" data-acao="sav-tirar" data-conta="${esc(c.conta)}">Tirar</button>
+        </li>`).join('')}</ul>`
+      : '<small class="lanadm-nada">Ninguém ainda. Ponha abaixo quem já tem save, com a data e a hora que aparecem na lista do jogo.</small>';
+    const hist = v.historico.length
+      ? `<ul class="lanadm-lista">${v.historico.map((h) => `<li><span class="lanadm-nome"><b>${esc(h.conta || 'PS5')}</b> ${esc(h.acao || '')}${h.para ? ` <b>${esc(h.para)}</b>` : ''}${h.de ? ` <small>(antes ${esc(h.de)})</small>` : ''}${h.erro ? ` <small class="lanadm-erro">${esc(h.erro)}</small>` : ''}<small>${quando(h.em)}</small></span></li>`).join('')}</ul>`
+      : '<small class="lanadm-nada">Nada ainda.</small>';
+    const andando = v.andando ? `<p class="lanadm-explica">${icon('sync', 14)} Trocando o save agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}.</p>` : v.naFila ? `<p class="lanadm-explica">${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa.</p>` : '';
+    return `<div class="lanadm-form">
+      <p class="lanadm-dica">No fim da vez de quem tem save, o PC da casa salva o jogo dele por cima do save dele (em missão, abandona a missão antes) e guarda a data nova. Depois carrega o save de quem chega, ou o <b>save geral</b> se a pessoa não tem save ou não tem ninguém no próximo horário. O controle fica parado uns 40 s a 1 min durante a troca. Precisa do PS5 direto no ar neste PC.</p>
+      <div class="lanadm-acoes">
+        <button type="button" class="${v.ligado ? 'secondary' : 'primary'}" data-acao="sav-ligar">${v.ligado ? 'Desligar a troca automática' : `${icon('play', 16)} Ligar a troca automática`}</button>
+      </div>
+      ${andando}
+      <div class="lanadm-campo">
+        <label for="lanadm-sav-geral">Save geral (data e hora como na lista do jogo)</label>
+        <input id="lanadm-sav-geral" name="sav-geral" maxlength="14" autocomplete="off" spellcheck="false" placeholder="29/11/26 16:09" value="${esc(v.geral || '')}">
+      </div>
+      <div class="lanadm-acoes">
+        <button type="button" class="secondary" data-acao="sav-geral">Guardar o geral</button>
+        <button type="button" class="secondary" data-acao="sav-carregar-geral"${v.geral ? '' : ' disabled'}>Carregar o geral agora</button>
+      </div>
+      <div class="lanadm-campo">
+        <span class="lanadm-rot">Quem comprou o combo (ou ganhou 60 h de uma vez)</span>
+        <div class="lanadm-chips"><button type="button" data-acao="sav-combo" aria-pressed="${v.combo}">Entra sozinho com save novo</button></div>
+      </div>
+    </div>
+    <div class="lanadm-sub largo">
+      <span>${icon('users', 14)} Quem tem save</span>
+      ${contas}
+    </div>
+    <div class="lanadm-form">
+      <div class="lanadm-campo">
+        <label for="lanadm-sav-conta">Conta</label>
+        <input id="lanadm-sav-conta" name="sav-conta" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta">
+      </div>
+      <div class="lanadm-campo">
+        <label for="lanadm-sav-data">Data e hora do save (vazio: cliente novo)</label>
+        <input id="lanadm-sav-data" name="sav-data" maxlength="14" autocomplete="off" spellcheck="false" placeholder="30/11/26 18:43">
+      </div>
+      <div class="lanadm-acoes"><button type="button" class="primary" data-acao="sav-guardar">${icon('mais', 16)} Guardar save</button></div>
+    </div>
+    <div class="lanadm-sub largo">
+      <span>${icon('relogio', 14)} Últimas trocas</span>
+      ${hist}
+    </div>`;
+  }
+
+  async acaoSaves(a, d) {
+    if (this.ocupado) return;
+    const val = (n) => this.$(`[name="${n}"]`)?.value.trim() || '';
+    if (a === 'sav-editar') {
+      const c = this.$('[name="sav-conta"]'), dt = this.$('[name="sav-data"]');
+      if (c) c.value = d.conta;
+      if (dt) { dt.value = d.data || ''; dt.focus(); }
+      return;
+    }
+    let ev = 'lan-saves-guardar', dados = null, ok = '';
+    if (a === 'sav-ligar') { dados = { ligado: !this.sav?.ligado }; ok = this.sav?.ligado ? 'Troca automática desligada.' : 'Troca automática ligada: vale da próxima virada da vez do PS5.'; }
+    else if (a === 'sav-combo') dados = { combo: !this.sav?.combo };
+    else if (a === 'sav-geral') { dados = { geral: val('sav-geral') }; ok = 'Save geral guardado.'; }
+    else if (a === 'sav-guardar') {
+      const conta = val('sav-conta').toLowerCase();
+      if (!conta) return this.toast('Escreva o nome da conta.', 'warn');
+      dados = { conta, data: val('sav-data') };
+      ok = `Save de ${conta} guardado.`;
+    } else if (a === 'sav-tirar') { dados = { conta: d.conta, remover: true }; ok = `${d.conta} saiu da lista (o save dele continua no PS5).`; }
+    else if (a === 'sav-carregar-geral') { ev = 'lan-saves-rodar'; dados = { acao: 'carregar' }; ok = 'Pedido mandado: o PC da casa vai carregar o geral.'; }
+    if (!dados) return;
+    this.ocupado = true;
+    let r;
+    try { r = await this.emitir(ev, dados); } finally { this.ocupado = false; }
+    if (!r?.ok) return this.toast(r?.erro || 'Não deu agora.', 'error', 7000);
+    this.sav = r;
+    this.renderAba('saves');
+    if (ok) this.toast(ok, 'success', 5000);
+  }
+
   saldoDe(conta) {
     return this.painel?.bancoHoras?.saldos?.find((s) => s.conta === conta)?.horas ?? 0;
   }
@@ -915,6 +1012,7 @@ export class LanAdmin {
   // ---------------------------------------------------------------- ações
   async acao(a, d) {
     if (a === 'ligar') return this.ligar(true);
+    if (a.startsWith('sav-')) return this.acaoSaves(a, d);
     if (a === 'lib-maquina') {
       this.lib.maquina = d.m;
       for (const b of this.el.querySelectorAll('[data-acao="lib-maquina"]')) b.setAttribute('aria-pressed', String(b.dataset.m === d.m));

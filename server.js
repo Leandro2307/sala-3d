@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const QRCode = require('qrcode');
 const banco = require('./banco');
 const { FilaLan } = require('./fila-lan.js');
+const { criarSavesLan } = require('./saves-lan.js');
 const { ligarFutebol } = require('./futebol-servidor.js');
 const { ligarQuadras } = require('./quadras-servidor.js');
 const { ligarPingue } = require('./pingue-servidor.js');
@@ -322,6 +323,9 @@ app.use('/vendor/three', express.static(THREE_DIR)); // endereço sem versão (s
 // do próprio socket.io continua no ar para as abas e caches de antes, mas ele pergunta "mudou?" a cada visita.
 app.use(PREFIXO_SIO, express.static(SIO_DIR, { immutable: true, maxAge: '365d' }));
 // players de HLS (.m3u8) e DASH (.mpd): só são baixados quando alguém cola um link desses
+// o leitor de texto (tesseract.js) da página do PC da casa: lê a data dos saves na imagem do PS5 (saves-ps5.js)
+app.use('/vendor/tesseract', express.static(path.join(__dirname, 'node_modules', 'tesseract.js', 'dist'), { maxAge: '7d' }));
+app.use('/vendor/tesseract-core', express.static(path.join(__dirname, 'node_modules', 'tesseract.js-core'), { maxAge: '7d' }));
 app.use('/vendor/hls', express.static(path.join(__dirname, 'node_modules', 'hls.js', 'dist')));
 app.use('/vendor/dash', express.static(path.join(__dirname, 'node_modules', 'dashjs', 'dist', 'modern', 'esm')));
 // detector de rosto da webcam (public/js/rosto.js): só baixa quando alguém liga a câmera
@@ -926,6 +930,8 @@ function vezLan(room, m) {
 // A fila da vez de cada máquina (fila-lan.js), na memória da sala
 const filaDe = (room) => (room.filaLan ??= new FilaLan(lan.MAQUINAS));
 const idsDaConta = (room, conta) => [...room.users.values()].filter((u) => u.conta === conta).map((u) => u.id);
+// os saves do combo do GTA 6 no PS5 (saves-lan.js): na virada da vez, o PC da casa salva e carrega sozinho
+const savesLan = criarSavesLan({ lan, vezLan, idsDaConta, guardarSala: (room) => guardarSala(room), webhookLan: (room, dados) => webhookLan(room, dados) });
 // Com gente na fila e a máquina livre, só estas contas jogam: o 1º da fila (o chamado) e quem já estava no
 // teste grátis de 2 min nesta máquina antes de a fila existir. null: sem fila, vale a regra de sempre.
 function contasDaFila(room, m, agora = Date.now()) {
@@ -2281,6 +2287,34 @@ function attachSockets(io) {
         r({ ok: false, erro: 'Não deu para carregar agora.' });
       }
     });
+    // os saves do combo do GTA 6 (saves-lan.js): o painel, mudar uma coisa, e mandar salvar/carregar já
+    socket.on('lan-saves', (_msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala vê isso.' });
+      r({ ok: true, ...savesLan.painel(room) });
+    });
+    socket.on('lan-saves-guardar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala muda isso.' });
+      const antes = room.config;
+      const res = savesLan.guardar(room, obj(msg));
+      if (!res.ok) return r(res);
+      try {
+        await guardarSala(room);
+      } catch (err) {
+        room.config = antes;
+        console.warn('[banco] salvando os saves', err.code || err.message);
+        return r({ ok: false, erro: 'Não deu para guardar agora. Tente de novo.' });
+      }
+      r({ ok: true, ...savesLan.painel(room) });
+    });
+    socket.on('lan-saves-rodar', (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala faz isso.' });
+      const res = savesLan.rodarJa(room, obj(msg));
+      r(res.ok ? { ok: true, ...savesLan.painel(room) } : res);
+      if (res.ok) savesLan.vigiar(io, room).catch(() => {});
+    });
     // tirar alguém da fila de uma máquina
     socket.on('lan-fila-tirar', (msg, ack) => {
       const r = resposta(ack);
@@ -2738,6 +2772,11 @@ function attachSockets(io) {
     // escolhe: o PC fecha o jogo de antes, abre o escolhido e compartilha pelo OBS com o controle
     // liberado. As respostas voltam pelo 'tela-resposta' (com jogo: true).
     const imagem = (s, max) => (typeof s === 'string' && s.length <= max && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : null);
+    // o PC da casa terminou de trocar o save do GTA 6 (public/js/saves-ps5.js)
+    socket.on('saves-feito', (msg) => {
+      if (!room || !socket.data.tela || !socket.data.hub) return;
+      savesLan.feito(io, room, obj(msg)).catch((err) => console.warn('[saves] feito', err.message));
+    });
     socket.on('hub-jogos', (msg) => {
       if (!user || !socket.data.tela) return;
       const m = obj(msg);
@@ -3293,6 +3332,7 @@ async function main() {
       vigiarFilaLan(room);
       avisarLan(room);
       vigiarJogoLan(room).catch((err) => console.warn('[lan] jogo', err.message));
+      savesLan.vigiar(io, room).catch((err) => console.warn('[saves]', err.message));
       // o liberado de quem está na sala esperando a máquina ficar livre
       for (const conta of new Set([...room.users.values()].map((u) => u.conta).filter(Boolean))) comecarLiberadasDe(room, conta);
     }
