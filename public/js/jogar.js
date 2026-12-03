@@ -1129,6 +1129,8 @@ let lanEraAberta = new Set(); // as minhas que eram "até alguém novo" (o fim d
 const idsDaVez = (m) => st.lan?.[m]?.ids || [];
 const lanLivre = (m) => !st.lan?.[m]?.conta;
 const semTeste = () => !!st.lan?.semTeste?.includes(st.selfId);
+// ainda tem o teste grátis (a sala dá teste e esta pessoa não usou)
+const temTesteGratis = () => !semTeste() && minTeste() > 0;
 // A fila da vez (fila-lan.js no servidor): com gente na fila e a máquina livre, só joga quem o servidor pôs em
 // livres (o 1º da fila, chamado). filaDe(m): { lista: [{ conta, ids }], chamada: { conta, ate }, livres }
 const filaDe = (m) => st.lan?.fila?.[m] || null;
@@ -1296,12 +1298,14 @@ function mostrarCardVez(ligar) {
   fila.textContent = pos === 0 ? `Você é o próximo da fila: quando a vez acabar${emQuanto}, você é chamado e tem 2 min para começar.`
     : pos > 0 ? `Você é o ${pos + 1}º da fila.` : n === 1 ? '1 pessoa na fila.' : `${n} pessoas na fila.`;
   $('#vc-dica').hidden = pos >= 0;
-  $('#vc-dica').textContent = !n && !semTeste() && minTeste()
+  // a fila é para o teste grátis (pedido de 2026-12-03): quem já usou o teste não vê "Entrar na fila", só reservar
+  const podeFila = pos >= 0 || temTesteGratis();
+  $('#vc-dica').textContent = podeFila && !n
     ? `Entre na fila: quando a vez acabar${emQuanto}, você testa ${minTeste()} min grátis.`
-    : 'Entre na fila ou reserve um próximo horário.';
+    : podeFila ? 'Entre na fila ou reserve um próximo horário.' : 'Reserve um próximo horário para jogar.';
   $('#vc-whats').hidden = !conta || temWhats();
   const bt = $('#vc-fila-bt');
-  bt.hidden = !conta;
+  bt.hidden = !conta || !podeFila;
   bt.dataset.maquina = m;
   bt.dataset.naFila = pos >= 0 ? '1' : '';
   bt.classList.toggle('na-fila', pos >= 0);
@@ -1416,7 +1420,7 @@ function mostrarBotaoFila() {
   const sh = st.alvo?.sh;
   const m = sh ? maquinaDaTela(sh) : null;
   const naFila = m ? minhaPosFila(m) >= 0 : false;
-  const mostra = !!(st.lan && m && conta && !idsDaVez(m).includes(st.selfId) && (naFila || !lanLivre(m) || testeDeOutro(m) || filaDe(m)?.lista?.length));
+  const mostra = !!(st.lan && m && conta && !idsDaVez(m).includes(st.selfId) && (naFila || (temTesteGratis() && (!lanLivre(m) || testeDeOutro(m) || filaDe(m)?.lista?.length))));
   bt.hidden = !mostra;
   if (!mostra) return;
   bt.dataset.maquina = m;

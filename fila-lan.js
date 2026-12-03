@@ -7,7 +7,9 @@
 // Fica na memória (um reinício do servidor esvazia a fila; quem estava nela entra de novo).
 
 const CHAMADA_MS = 2 * 60_000;
-const AUSENTE_MS = 60_000; // saiu da sala (recarregar a página não tira da fila; fechar por 1 min tira)
+// saiu da sala: recarregar a página não tira da fila; fechar por 15 s tira (pedido de 2026-12-03: "se ele sair do
+// site sai da fila tbm"; com 1 min o cartão do /jogar seguia mostrando quem já tinha ido embora)
+const AUSENTE_MS = 15_000;
 
 class FilaLan {
   constructor(maquinas = ['pc', 'ps5']) {
