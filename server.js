@@ -695,6 +695,8 @@ function carregarSala(room) {
     room.gestorHash = s?.config?.gestorHash || null; // senha de gestor (alertas da equipe), idem
     room.catalogoPc = Array.isArray(s?.config?.catalogoPc) ? s.config.catalogoPc : []; // jogos do PC da casa (lan house), idem
     room.lanWebhook = limparWebhook(s?.config?.lanWebhook); // webhook do teste grátis (só o dono vê), idem
+    // os saves do combo do GTA 6 (saves-lan.js; só o dono vê), idem
+    room.savesGta = s?.config?.savesGta && typeof s.config.savesGta === 'object' ? s.config.savesGta : null;
     ajustarTelas(room); // cada departamento do escritório tem as suas telas
   }).catch((err) => {
     console.warn('[banco] lendo sala', room.id, err.code || err.message);
@@ -761,7 +763,7 @@ async function webhookTesteLan(room, evento, conta, m, inicio, fim) {
 
 const salaPublica = (room) => ({ ...room.config, temDono: !!room.senhaHash, temSenha: !!room.entradaHash, temGestor: !!room.gestorHash });
 // a senha de entrada viaja dentro do JSON da config (sem mudar a tabela); a pública não a leva
-const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, lanWebhook: room.lanWebhook || undefined, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
+const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, lanWebhook: room.lanWebhook || undefined, savesGta: room.savesGta || undefined, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
 const idDaSala = (raw) => cleanText(raw, 40).toLowerCase().replace(/[^a-z0-9-_]/g, '') || 'principal';
 
 // Senha de entrada (opcional). Quem acerta recebe um "passe" — o HMAC da sala com a senha atual —
@@ -2296,13 +2298,13 @@ function attachSockets(io) {
     socket.on('lan-saves-guardar', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala muda isso.' });
-      const antes = room.config;
+      const antes = room.savesGta;
       const res = savesLan.guardar(room, obj(msg));
       if (!res.ok) return r(res);
       try {
         await guardarSala(room);
       } catch (err) {
-        room.config = antes;
+        room.savesGta = antes;
         console.warn('[banco] salvando os saves', err.code || err.message);
         return r({ ok: false, erro: 'Não deu para guardar agora. Tente de novo.' });
       }

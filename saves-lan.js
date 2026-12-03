@@ -8,7 +8,8 @@
 // Quem aperta os botões e lê a tela é a página do PC da casa (public/js/saves-ps5.js): daqui sai o pedido
 // ('saves-trabalho') e volta o resultado ('saves-feito').
 //
-// Guardado em room.config.savesGta: { ligado, geral, combo, contas: { conta: { data, nome, em } }, historico }
+// Guardado em room.savesGta (vai junto da config no banco, como o webhook, mas não para ninguém nem passa pelo
+// limparConfig): { ligado, geral, combo, contas: { conta: { data, nome, em } }, historico }
 //   geral: a data do save geral; combo: quem comprou o combo (ou ganhou 60 h do dono) entra sozinho.
 
 const crypto = require('crypto');
@@ -21,7 +22,7 @@ const HISTORICO_MAX = 40;
 
 function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
   const cfg = (room) => {
-    const c = room.config?.savesGta || {};
+    const c = room.savesGta || {};
     return { ligado: !!c.ligado, geral: DATA_RE.test(c.geral || '') ? c.geral : null, combo: c.combo !== false, contas: c.contas && typeof c.contas === 'object' ? c.contas : {}, historico: Array.isArray(c.historico) ? c.historico : [] };
   };
   const rt = (room) => (room.savesRt ??= { vez: undefined, fila: [], trabalho: null, avisou: null });
@@ -51,7 +52,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
   }
 
   function historico(room, item) {
-    const c = room.config.savesGta || (room.config.savesGta = {});
+    const c = room.savesGta || (room.savesGta = {});
     c.historico = [{ em: Date.now(), ...item }, ...(Array.isArray(c.historico) ? c.historico : [])].slice(0, HISTORICO_MAX);
   }
 
@@ -124,7 +125,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     const t = r.trabalho;
     if (!t || !msg || msg.id !== t.id) return;
     r.trabalho = null;
-    const c = room.config.savesGta || (room.config.savesGta = {});
+    const c = room.savesGta || (room.savesGta = {});
     c.contas = c.contas && typeof c.contas === 'object' ? c.contas : {};
     const erros = Array.isArray(msg.erros) ? msg.erros.map((e) => String(e).slice(0, 200)).slice(0, 4) : [];
     const salvo = msg.salvo && DATA_RE.test(msg.salvo.data || '') ? { data: msg.salvo.data, nome: String(msg.salvo.nome || '').slice(0, 80) } : null;
@@ -162,7 +163,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
 
   // { ligado?, geral?, combo?, conta?, data?, remover? }: muda uma coisa de cada vez
   function guardar(room, msg) {
-    const c = { ...(room.config.savesGta || {}) };
+    const c = { ...(room.savesGta || {}) };
     c.contas = { ...(c.contas || {}) };
     if (typeof msg.ligado === 'boolean') c.ligado = msg.ligado;
     if (typeof msg.combo === 'boolean') c.combo = msg.combo;
@@ -179,7 +180,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
         c.contas[conta] = { data: msg.data || null, nome: c.contas[conta]?.nome || null, em: Date.now() };
       }
     }
-    room.config = { ...room.config, savesGta: c };
+    room.savesGta = c;
     return { ok: true };
   }
 
