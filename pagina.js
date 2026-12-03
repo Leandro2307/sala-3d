@@ -182,6 +182,7 @@ function paginaLeve(arq, entrada) {
   const links = grafo(entrada).map((u) => `<link rel="modulepreload" href="${comVersao(u)}">`).join('\n');
   const html = fs.readFileSync(path.join(PUBLICO, arq), 'utf8')
     .replace('src="/socket.io/socket.io.js"', `src="${PREFIXO_SIO}/socket.io.min.js"`)
+    .split('"/vendor/three/').join(`"${PREFIXO_THREE}/`)
     .replace(`src="${entrada}"`, `src="${comVersao(entrada)}"`)
     .replace('</head>', `${links}\n</head>`);
   leves.set(arq, html);

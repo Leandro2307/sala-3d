@@ -4783,6 +4783,30 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .mt-p.mt-on circle, .mt-p.mt-on rect, .mt-p.mt-on path { fill: #34d399; stroke: #a7f3d0; }
 .mt-p.mt-escolhida circle, .mt-p.mt-escolhida rect, .mt-p.mt-escolhida path { fill: #f59e0b; stroke: #fde68a; }
 .mt-svg text { font-family: inherit; pointer-events: none; }
+/* o DualSense em 3D (controle-3d.js): o canvas no meio, os rótulos em volta ligados às peças por linhas */
+.mt-3d { position: relative; width: 100%; height: min(58vh, 520px); min-height: 340px; user-select: none; }
+.mt-3d-palco, .mt-3d-palco canvas, .mt-3d-linhas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mt-3d-palco canvas { touch-action: none; }
+.mt-3d-carrega { display: grid; place-items: center; height: 100%; color: rgba(255, 236, 246, 0.55); font-size: 13px; animation: mt-3d-pulsa 1.2s ease-in-out infinite alternate; }
+@keyframes mt-3d-pulsa { to { opacity: 0.35; } }
+.mt-3d-linhas { pointer-events: none; overflow: visible; }
+.mt-3d-linhas path { fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 1.2; transition: stroke 0.12s; }
+.mt-3d-linhas circle { fill: rgba(255, 255, 255, 0.55); transition: fill 0.12s; }
+.mt-3d-linhas .mt-ativo { stroke: #ff7ab0; fill: #ff7ab0; }
+.mt-3d-linhas path.mt-ativo { fill: none; stroke-width: 1.8; }
+.mt-3d-rotulos { position: absolute; inset: 0; pointer-events: none; }
+.mt-r3d { position: absolute; display: flex; align-items: center; gap: 6px; max-width: 27%; padding: 3px 9px 3px 3px; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: rgba(18, 10, 34, 0.82); color: #ffd08a; font: inherit; font-size: 12.5px; font-weight: 800; white-space: nowrap; cursor: pointer; pointer-events: auto; backdrop-filter: blur(4px); transition: background 0.12s, border-color 0.12s, transform 0.12s; }
+.mt-r3d-d, .mt-r3d-e { transform: translate(0, -50%); }
+.mt-r3d-b, .mt-r3d-c { max-width: 36%; transform: translate(-50%, -50%); }
+.mt-r3d-g { display: grid; place-items: center; min-width: 26px; height: 22px; padding: 0 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: #fff; font-size: 12px; }
+.mt-r3d-k { overflow: hidden; text-overflow: ellipsis; }
+.mt-r3d-k.mt-t-vazio::before { content: 'sem tecla'; color: rgba(255, 236, 246, 0.4); font-weight: 600; }
+.mt-r3d small { color: rgba(255, 236, 246, 0.6); font-size: 11px; font-weight: 700; }
+.mt-r3d:hover, .mt-r3d.mt-sob { border-color: #ff7ab0; background: rgba(74, 42, 94, 0.92); }
+.mt-r3d.mt-on, .mt-r3d.mt-eixo { border-color: #ffd0e3; background: #ff3d8b; color: #fff; }
+.mt-r3d.mt-on .mt-r3d-g, .mt-r3d.mt-eixo .mt-r3d-g { background: rgba(0, 0, 0, 0.25); }
+.mt-r3d.mt-escolhida { border-color: #fff1dc; background: #ffb86b; color: #1b1230; }
+.mt-r3d .mt-cor-b0 { color: #7cb8ff; } .mt-r3d .mt-cor-b1 { color: #ff7a85; } .mt-r3d .mt-cor-b2 { color: #ff9bd8; } .mt-r3d .mt-cor-b3 { color: #5fe3b4; }
 .mt-g, .mt-t-nome { text-anchor: middle; }
 .mt-g { fill: #f1f3f8; font-size: 15px; font-weight: 700; }
 .mt-g-p { font-size: 11px; font-weight: 600; fill: #c9cfdb; }
@@ -4837,6 +4861,7 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
   .mt-linha { grid-template-columns: minmax(0, 1fr) 30px; }
   .mt-teclas { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
   .mt-svg { max-height: 32vh; }
+  .mt-3d { height: 44vh; min-height: 280px; }
 }
 
 /* ============================================================ legenda dos botões no modo jogo (PC) */

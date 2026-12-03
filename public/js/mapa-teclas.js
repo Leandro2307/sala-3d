@@ -443,6 +443,8 @@ export class MapaTeclasPainel {
     removeEventListener('keydown', this.teclaDesce, true);
     removeEventListener('keyup', this.teclaSobe, true);
     this.raiz.hidden = true;
+    this.c3d?.destruir();
+    this.c3d = null;
     this.raiz.innerHTML = '';
     this.onFechou?.();
   }
@@ -482,7 +484,7 @@ export class MapaTeclasPainel {
       </header>
       <p class="mt-sub">Para trocar, clique num botão do desenho ou da lista e aperte a nova tecla (vale clique do mouse e rodinha).</p>
       <div class="mt-corpo">
-        <div class="mt-desenho">${desenho(l)}
+        <div class="mt-desenho">${l === 'ps5' ? '<div class="mt-3d"></div>' : desenho(l)}
           <div class="mt-teste"><span class="mt-teste-tit">Teste</span><p class="mt-aviso" aria-live="polite">Aperte qualquer tecla para ver qual botão ela aperta.</p></div>
         </div>
         <div class="mt-rolar">${html}</div>
@@ -538,21 +540,27 @@ export class MapaTeclasPainel {
       const b = e.target.closest('[data-trocar], [data-somar]');
       if (b) this.pegar(b.dataset.trocar || b.dataset.somar, !!b.dataset.somar);
     });
-    // no desenho: clicar numa peça escolhe a ação; passar o mouse mostra a linha
-    const svg = r.querySelector('.mt-svg');
-    svg.addEventListener('click', (e) => {
-      const p = e.target.closest('[data-acao]');
+    // no desenho (o 3D ou o chapado): clicar numa peça escolhe a ação; passar o mouse mostra a linha
+    const area = r.querySelector('.mt-desenho');
+    area.addEventListener('click', (e) => {
+      const p = e.target.closest('.mt-svg [data-acao], .mt-r3d[data-acao]');
       if (p) this.pegar(p.dataset.acao, false);
     });
     const linhaDe = (id) => r.querySelector(`.mt-linha[data-acao="${CSS.escape(id)}"]`);
-    svg.addEventListener('pointerover', (e) => {
-      const p = e.target.closest('[data-acao]');
+    const sobre = (id) => {
       r.querySelectorAll('.mt-linha.mt-sob').forEach((x) => x.classList.remove('mt-sob'));
-      if (!p) return;
-      const linha = linhaDe(p.dataset.acao);
+      r.querySelectorAll('.mt-desenho .mt-p.mt-sob').forEach((x) => x.classList.remove('mt-sob'));
+      if (!id) return;
+      r.querySelectorAll(`.mt-desenho .mt-p[data-acao="${CSS.escape(id)}"]`).forEach((x) => x.classList.add('mt-sob'));
+      const linha = linhaDe(id);
       linha?.classList.add('mt-sob');
       linha?.scrollIntoView({ block: 'nearest' });
+    };
+    area.addEventListener('pointerover', (e) => {
+      if (e.target.tagName === 'CANVAS') return; // o 3D avisa sozinho (onSobre)
+      sobre(e.target.closest('.mt-svg [data-acao], .mt-r3d[data-acao]')?.dataset.acao);
     });
+    if (l === 'ps5') this.abrir3d(sobre);
     r.querySelector('.mt-rolar').addEventListener('pointerover', (e) => {
       const linha = e.target.closest('.mt-linha');
       r.querySelectorAll('.mt-p.mt-sob').forEach((x) => x.classList.remove('mt-sob'));
@@ -587,6 +595,25 @@ export class MapaTeclasPainel {
       this.avisar(`${rotulo(id, this.layout)} ficou sem tecla.`);
     });
     this.atualizar();
+  }
+
+  // o DualSense em 3D (controle-3d.js, só no PS5): baixa na primeira vez; sem WebGL ou sem o modelo,
+  // volta o desenho chapado
+  abrir3d(sobre) {
+    const box = this.raiz.querySelector('.mt-3d');
+    const chapado = () => {
+      if (!box.isConnected) return;
+      this.c3d?.destruir();
+      this.c3d = null;
+      box.outerHTML = desenho(this.layout);
+      this.atualizar();
+    };
+    import('./controle-3d.js').then(({ Controle3D }) => {
+      if (!box.isConnected) return;
+      this.c3d = new Controle3D(box, { onSobre: sobre, onClicar: (id) => this.pegar(id, false) });
+      this.atualizar();
+      this.c3d.pronto.catch((e) => { console.warn('[teclas] controle 3D:', e); chapado(); });
+    }).catch((e) => { console.warn('[teclas] controle 3D:', e); chapado(); });
   }
 
   // escreve as teclas de cada ação no desenho e na lista

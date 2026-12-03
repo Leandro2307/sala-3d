@@ -44,6 +44,7 @@ outra na troca.
 | Bumblebee | Pipogame (@joseclaudio162001), a partir de *Transformers Alliance* | marcado CC BY pelo autor do envio | `bumblebee.glb` (1,1 MB) |
 | Jazz, Ratchet, Brawn | orangesauceu, a partir de *Transformers Alliance* | marcado CC BY pelo autor do envio | 1,1 / 1,1 / 1,2 MB |
 | Dama de Véu | “Ghost Lady v2”, de Loves_Art (Sketchfab) — o monstro do Caça-Fantasmas | CC BY 4.0 | `fantasmas/dama.glb` (682 KB) |
+| Controle DualSense (painel Teclas do controle, não é personagem) | “Playstation 5 Dualsense”, de AHarmlessPotato (Sketchfab), remontado por `scripts/montar-dualsense.js` | CC BY 4.0 | `dualsense.glb` (3,9 MB) |
 
 O Atos não vem de pacote: o script modela a bola, monta o esqueleto, anima os 7
 clipes e exporta já com meshopt. Ele é a logo virada bola: visto de frente, a
