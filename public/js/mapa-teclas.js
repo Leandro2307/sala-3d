@@ -356,7 +356,7 @@ export function dicaTeclado(layout) {
     const c = (id) => mapaTeclas.entradasCarro(id).map(nomeEntrada).join(' / ');
     noCarro = ` Modo carro: ${entra} entra no carro e ${[c('b7') && `${c('b7')} acelera`, c('b6') && `${c('b6')} freia`].filter(Boolean).join(', ') || 'troca as teclas'}; ${entra} de novo volta a pé${c('troca') ? ` (${c('troca')} só troca o modo)` : ''}.`;
   }
-  return `${andar} anda, o mouse mexe a câmera. ${partes.join(' · ')}.${noCarro} Para trocar: Opções → Mapear teclas.`;
+  return `${andar} anda, o mouse mexe a câmera. ${partes.join(' · ')}.${noCarro} Para ver ou trocar: Opções → Teclas do controle.`;
 }
 
 // ------------------------------------------------------------------ o painel "Mapear teclas"
@@ -376,7 +376,7 @@ const ROTULOS = [
 
 function desenho(layout) {
   const ps5 = layout === 'ps5';
-  const face = (id, x, y) => `<g class="mt-p" data-acao="${id}"><circle cx="${x}" cy="${y}" r="17"/><text x="${x}" y="${y + 5}" class="mt-g">${esc(rotulo(id, layout))}</text></g>`;
+  const face = (id, x, y) => `<g class="mt-p mt-face${ps5 ? ` mt-cor-${id}` : ''}" data-acao="${id}"><circle cx="${x}" cy="${y}" r="17"/><text x="${x}" y="${y + 5}" class="mt-g">${esc(rotulo(id, layout))}</text></g>`;
   const seta = (id, x, y, w, h, s) => `<g class="mt-p" data-acao="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5"/><text x="${x + w / 2}" y="${y + h / 2 + 4}" class="mt-g mt-g-p">${s}</text></g>`;
   const ombro = (id, x, y, h) => `<g class="mt-p" data-acao="${id}"><rect x="${x}" y="${y}" width="96" height="${h}" rx="9"/><text x="${x + 48}" y="${y + h / 2 + 5}" class="mt-g">${esc(rotulo(id, layout))}</text></g>`;
   const stick = (pre, x, y, nome) => `<g>
@@ -389,7 +389,7 @@ function desenho(layout) {
       <text x="${x}" y="${y + 56}" class="mt-t mt-t-nome">${nome}</text>
       <text x="${x}" y="${y + 72}" class="mt-t" text-anchor="middle" data-eixos="${pre}"></text>
     </g>`;
-  return `<svg class="mt-svg" viewBox="-100 0 840 340" role="img" aria-label="O controle, com a tecla de cada botão">
+  return `<svg class="mt-svg" viewBox="-30 6 730 336" role="img" aria-label="O controle, com a tecla de cada botão">
     <path class="mt-casco" d="M120 74 H520 C566 74 588 110 598 168 L618 286 C626 330 584 344 558 318 L500 266 H140 L82 318 C56 344 14 330 22 286 L42 168 C52 110 74 74 120 74 Z"/>
     ${ombro('b6', 100, 18, 30)}${ombro('b7', 444, 18, 30)}
     ${ombro('b4', 100, 54, 22)}${ombro('b5', 444, 54, 22)}
@@ -457,7 +457,7 @@ export class MapaTeclasPainel {
       grupo = null;
       if (g) html += `${html ? '</div>' : ''}<h3 class="mt-grupo">${esc(g)}</h3><div class="mt-lista">`;
       html += `<div class="mt-linha" data-acao="${a.id}">
-        <button type="button" class="mt-qual" data-trocar="${a.id}" title="Trocar a tecla"><b class="mt-glifo">${esc(rotulo(a.id, l))}</b><span class="mt-nome">${esc(a.nome)}</span></button>
+        <button type="button" class="mt-qual" data-trocar="${a.id}" title="Trocar a tecla"><b class="mt-glifo${l === 'ps5' ? ` mt-cor-${a.id}` : ''}">${esc(rotulo(a.id, l))}</b><span class="mt-nome">${esc(a.nome)}</span></button>
         <span class="mt-teclas"></span>
         <button type="button" class="mt-mais" data-somar="${a.id}" title="Pôr mais uma tecla nesta ação" aria-label="Pôr mais uma tecla">+</button>
       </div>`;
@@ -477,12 +477,14 @@ export class MapaTeclasPainel {
     html += '</div>';
     this.raiz.innerHTML =`<div class="mt-card" role="dialog" aria-modal="true" aria-labelledby="mt-titulo" tabindex="-1">
       <header class="mt-topo">
-        <h2 id="mt-titulo">Mapear teclas <small>${l === 'switch' ? 'Switch' : 'PS5'}</small></h2>
+        <h2 id="mt-titulo">Teclas do controle <small>${l === 'switch' ? 'Switch' : 'PS5'}</small></h2>
         <button type="button" class="mt-x" data-fechar aria-label="Fechar">✕</button>
       </header>
-      <p class="mt-sub">Clique num botão (no desenho ou na lista) e aperte a tecla, clique com o mouse ou role a rodinha que quer usar no lugar. Aperte qualquer tecla aqui para ver qual botão ela aperta.</p>
+      <p class="mt-sub">Para trocar, clique num botão do desenho ou da lista e aperte a nova tecla (vale clique do mouse e rodinha).</p>
       <div class="mt-corpo">
-        <div class="mt-desenho">${desenho(l)}<p class="mt-aviso" aria-live="polite"></p></div>
+        <div class="mt-desenho">${desenho(l)}
+          <div class="mt-teste"><span class="mt-teste-tit">Teste</span><p class="mt-aviso" aria-live="polite">Aperte qualquer tecla para ver qual botão ela aperta.</p></div>
+        </div>
         <div class="mt-rolar">${html}</div>
       </div>
       <footer class="mt-rodape">

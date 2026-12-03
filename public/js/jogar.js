@@ -498,6 +498,8 @@ function ligarSocket() {
     atualizar();
   });
   socket.on('lan', aplicarLan);
+  // um aviso da lan house só para esta pessoa: o save do GTA 6 salvo ou carregado, faltam 10 min (saves-lan.js)
+  socket.on('lan-aviso', (m) => { if (m?.texto) toast(String(m.texto), m.tipo || 'info', 10000); });
   // chegou alguém novo: o liberado "até alguém novo" acabou e a pessoa nova testa
   socket.on('lan-novo', (m) => {
     const maqs = (m?.maquinas || []).map((x) => NOME_MAQ[x]).filter(Boolean).join(' e ');
@@ -1034,7 +1036,14 @@ function mostrarBotaoGrande() {
   $('#jj-sub').textContent = sub;
   $('#jj-sub').hidden = !sub;
   grande.setAttribute('aria-label', sub ? `${tit}. ${sub}` : tit);
-  dica.textContent = acao === 'alugar' ? 'O seu teste grátis já foi usado.' : 'Teclado e mouse ou controle. F8 sai do jogo.';
+  // no teclado, as teclas do controle a um clique (2026-12-03: o painel ficava escondido nas Opções)
+  const teclas = acao !== 'alugar' && !$('#jogo-mapear').hidden;
+  const txt = acao === 'alugar' ? 'O seu teste grátis já foi usado.' : 'Teclado e mouse ou controle. F8 sai do jogo.';
+  if (dica.dataset.txt !== txt + teclas) {
+    dica.dataset.txt = txt + teclas;
+    dica.textContent = txt;
+    if (teclas) dica.insertAdjacentHTML('beforeend', '<button type="button" data-ver-teclas>⌨ Ver as teclas</button>');
+  }
   dica.hidden = false;
 }
 // Como no modo TV: a imagem ocupa a janela toda e a barra some com o mouse parado. Jogando (ou controlando em tela
@@ -2288,7 +2297,10 @@ function autoDesligado() { // escolheu à mão
   mostrarAuto();
 }
 
-$('#jogo-op-pop').insertAdjacentHTML('afterbegin', htmlPresets(PRESET_TV));
+// a grade completa (720p/1080p) fica no Avançado; o Automático e o Testar a conexão já estão no topo do menu
+$('#op-presets-av').insertAdjacentHTML('afterbegin', htmlPresets(PRESET_TV));
+$('#op-presets-av').querySelectorAll('.jp-auto, [data-testar]').forEach((el) => el.remove());
+$('#op-presets-av .jp-tit').textContent = 'Todos os modos';
 mostrarAuto();
 marcarPesados();
 document.addEventListener('click', (e) => {
@@ -2850,6 +2862,11 @@ $('#jogo-lossless').value = String(Number(opcoesJogo.get('lossless')) || 0);
 $('#jogo-lossless').addEventListener('change', (e) => {
   opcoesJogo.set('lossless', Number(e.target.value) || 0);
   e.target.blur();
+});
+$('#jg-jogar-dica').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-ver-teclas]')) return;
+  e.target.blur();
+  mapaPainel.abrir(layoutDa(st.alvo?.sh) === 'switch' ? 'switch' : 'ps5');
 });
 $('#jogo-mapear').addEventListener('click', (e) => {
   e.currentTarget.blur();

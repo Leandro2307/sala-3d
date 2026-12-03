@@ -178,6 +178,70 @@
   #jj-sub[hidden] { display: none; }
   #jg-jogar-dica { position: absolute; left: 50%; bottom: calc(7% - 30px); transform: translateX(-50%); z-index: 3; margin: 0; white-space: nowrap;
     font-size: 12.5px; color: rgba(255, 243, 248, .78); text-shadow: 0 1px 6px rgba(0, 0, 0, .8); pointer-events: none; }
+  #jg-jogar-dica button { pointer-events: auto; margin-left: 6px; padding: 3px 10px; border: 1px solid rgba(255, 255, 255, .28); border-radius: 999px; background: rgba(12, 6, 24, .55);
+    color: #fff; font: inherit; font-weight: 700; cursor: pointer; text-shadow: none; }
+  #jg-jogar-dica button:hover { border-color: var(--vc-rosa, #ff3d8b); background: rgba(255, 61, 139, .2); }
+  /* Opções: as teclas do controle em destaque (2026-12-03: "muito escondida") */
+  #jogo-op-pop .op-teclas { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; text-align: left;
+    border: 1px solid rgba(255, 184, 107, .35); background: linear-gradient(120deg, rgba(255, 61, 139, .14), rgba(255, 184, 107, .1)); color: inherit; font: inherit; cursor: pointer; }
+  #jogo-op-pop .op-teclas[hidden] { display: none; }
+  #jogo-op-pop .op-teclas:hover { border-color: var(--vc-sol, #ffb86b); }
+  #jogo-op-pop .op-teclas-ic { font-size: 22px; line-height: 1; }
+  #jogo-op-pop .op-teclas b { display: block; font-size: 13.5px; }
+  #jogo-op-pop .op-teclas i { font-style: normal; font-size: 20px; opacity: .6; }
+
+  /* ===== Teclas do controle (mapa-teclas.js), com as cores da página (2026-12-03: "tela muito feia") ===== */
+  #mapa-teclas { background: rgba(8, 3, 18, .78); backdrop-filter: blur(6px); }
+  #mapa-teclas .mt-card { width: min(1180px, 100%); gap: 12px; padding: 20px 22px 16px; border: 1px solid rgba(255, 61, 139, .35); border-radius: 22px;
+    background: radial-gradient(120% 80% at 0% 0%, rgba(255, 61, 139, .16), transparent 60%), radial-gradient(90% 70% at 100% 100%, rgba(124, 58, 237, .18), transparent 60%), #120a22; }
+  #mapa-teclas .mt-topo h2 { font-size: 22px; font-weight: 800; letter-spacing: -.01em; }
+  #mapa-teclas .mt-topo h2 small { background: rgba(255, 61, 139, .18); color: #ffc2da; }
+  #mapa-teclas .mt-sub { color: rgba(255, 236, 246, .72); font-size: 13.5px; }
+  #mapa-teclas .mt-corpo { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; }
+  #mapa-teclas .mt-desenho { justify-content: center; gap: 14px; padding: 14px 10px; border-radius: 18px; background: radial-gradient(70% 60% at 50% 45%, rgba(255, 61, 139, .12), transparent 70%), rgba(255, 255, 255, .025); }
+  #mapa-teclas .mt-svg { max-height: 60vh; }
+  #mapa-teclas .mt-svg .mt-casco { fill: rgba(255, 255, 255, .07); stroke: rgba(255, 255, 255, .22); }
+  #mapa-teclas .mt-p circle, #mapa-teclas .mt-p rect, #mapa-teclas .mt-p path { fill: #2a1f3d; stroke: rgba(255, 255, 255, .3); }
+  #mapa-teclas .mt-p:hover circle, #mapa-teclas .mt-p:hover rect, #mapa-teclas .mt-p:hover path,
+  #mapa-teclas .mt-p.mt-sob circle, #mapa-teclas .mt-p.mt-sob rect, #mapa-teclas .mt-p.mt-sob path { fill: #4a2a5e; stroke: #ff7ab0; }
+  #mapa-teclas .mt-p.mt-on circle, #mapa-teclas .mt-p.mt-on rect, #mapa-teclas .mt-p.mt-on path { fill: #ff3d8b; stroke: #ffd0e3; }
+  #mapa-teclas .mt-p.mt-escolhida circle, #mapa-teclas .mt-p.mt-escolhida rect, #mapa-teclas .mt-p.mt-escolhida path { fill: #ffb86b; stroke: #fff1dc; }
+  #mapa-teclas .mt-g { font-size: 16px; }
+  #mapa-teclas .mt-t { fill: #ffd08a; font-size: 15px; font-weight: 800; }
+  #mapa-teclas .mt-t-nome { fill: rgba(255, 236, 246, .6); font-size: 12px; }
+  /* as cores dos botões do PS5 */
+  #mapa-teclas .mt-cor-b0 text, #mapa-teclas .mt-glifo.mt-cor-b0 { fill: #7cb8ff; color: #7cb8ff; }
+  #mapa-teclas .mt-cor-b1 text, #mapa-teclas .mt-glifo.mt-cor-b1 { fill: #ff7a85; color: #ff7a85; }
+  #mapa-teclas .mt-cor-b2 text, #mapa-teclas .mt-glifo.mt-cor-b2 { fill: #ff9bd8; color: #ff9bd8; }
+  #mapa-teclas .mt-cor-b3 text, #mapa-teclas .mt-glifo.mt-cor-b3 { fill: #5fe3b4; color: #5fe3b4; }
+  #mapa-teclas .mt-teste { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; border: 1px dashed rgba(255, 184, 107, .4); background: rgba(0, 0, 0, .22); }
+  #mapa-teclas .mt-teste-tit { padding: 3px 9px; border-radius: 999px; background: rgba(255, 184, 107, .18); color: #ffd08a; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+  #mapa-teclas .mt-aviso { min-height: 0; color: #fff; font-size: 14px; font-weight: 600; }
+  #mapa-teclas .mt-aviso.mt-alerta { color: #ffd08a; }
+  #mapa-teclas .mt-rolar { padding-right: 8px; scrollbar-width: thin; scrollbar-color: rgba(255, 61, 139, .5) transparent; }
+  #mapa-teclas .mt-grupo { margin: 16px 0 8px; color: #ffb86b; font-size: 11.5px; font-weight: 800; letter-spacing: .08em; }
+  #mapa-teclas .mt-grupo:first-child { margin-top: 2px; }
+  #mapa-teclas .mt-lista { gap: 6px; }
+  #mapa-teclas .mt-linha { grid-template-columns: minmax(0, 1fr) auto 32px; gap: 10px; padding: 6px 6px 6px 8px; border-radius: 12px; background: rgba(255, 255, 255, .045); }
+  #mapa-teclas .mt-linha.mt-sob, #mapa-teclas .mt-linha:hover { border-color: rgba(255, 61, 139, .55); background: rgba(255, 61, 139, .1); }
+  #mapa-teclas .mt-linha.mt-mudou { box-shadow: inset 3px 0 0 #ffb86b; }
+  #mapa-teclas .mt-glifo { min-width: 38px; padding: 5px 8px; border-radius: 9px; background: rgba(0, 0, 0, .35); color: #fff; font-size: 14px; }
+  #mapa-teclas .mt-nome { color: rgba(255, 240, 248, .9); font-size: 13.5px; font-weight: 600; white-space: normal; line-height: 1.25; }
+  /* as teclas parecem teclas de verdade */
+  #mapa-teclas .mt-k { padding: 4px 4px 4px 9px; border: 1px solid #d9d3e6; border-bottom: 3px solid #a89fbd; border-radius: 8px; background: linear-gradient(#ffffff, #ece8f4); color: #1b1230; font-size: 13px; font-weight: 800; }
+  #mapa-teclas .mt-k button { color: #7a6f90; }
+  #mapa-teclas .mt-k button:hover { background: rgba(255, 61, 139, .18); color: #d61f69; }
+  #mapa-teclas .mt-vazio { color: rgba(255, 236, 246, .45); }
+  #mapa-teclas .mt-mais { width: 32px; height: 32px; border-color: rgba(255, 61, 139, .45); color: #ff7ab0; font-size: 18px; }
+  #mapa-teclas .mt-mais:hover { border-style: solid; border-color: #ff3d8b; background: rgba(255, 61, 139, .15); color: #fff; }
+  #mapa-teclas .mt-carro-liga { background: rgba(255, 255, 255, .045); color: rgba(255, 240, 248, .85); }
+  #mapa-teclas .mt-carro-liga select { background: #1d1230; border-color: rgba(255, 255, 255, .2); }
+  #mapa-teclas .mt-rodape { padding-top: 4px; }
+  #mapa-teclas .mt-rodape .primary { padding: 9px 26px; border: 0; border-radius: 999px; background: linear-gradient(90deg, #ff3d8b, #ff7a45); color: #fff; font-weight: 800; }
+  #mapa-teclas .mt-rodape .secondary { border-radius: 999px; }
+  #mapa-teclas .mt-pegar { background: rgba(8, 3, 18, .78); }
+  #mapa-teclas .mt-pegar-card { border-color: #ff3d8b; background: #1a0f2e; border-radius: 18px; }
+  #mapa-teclas .mt-zona { border-color: rgba(255, 61, 139, .65); background: rgba(255, 61, 139, .08); color: #ffd0e3; }
   #jg-jogar-dica[hidden], body.jg-jogando #jg-jogar-dica, body.touch #jg-jogar-dica { display: none; }
   body.touch #jg-jogar { padding: 10px 20px 10px 14px; gap: 10px; }
   body.touch .jj-play { width: 32px; height: 32px; }
@@ -195,6 +259,34 @@
   #focus .focus-bar .secondary.whats-btn.so-icone svg { width: 17px; height: 17px; }
   /* os secundários ficam quietos: o único colorido forte é o Alugar (e o WhatsApp, verde, em ícone) */
   #focus .focus-bar #jg-controle { background: transparent; }
+  /* o menu de Opções em grupos (2026-12-03) */
+  #jogo-op-pop { width: 300px; gap: 14px; }
+  #jogo-op-pop .op-sec { display: grid; gap: 9px; }
+  #jogo-op-pop .op-sec + .op-sec, #jogo-op-pop .op-avancado { padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .09); }
+  #jogo-op-pop .op-tit { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--vc-sol, #ffb86b); }
+  #jogo-op-pop .op-modos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #jogo-op-pop .op-modo { position: relative; display: grid; gap: 2px; align-content: start; min-height: 58px; padding: 9px 10px; text-align: left; border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .04); color: inherit; font: inherit; cursor: pointer; }
+  #jogo-op-pop .op-modo:hover { border-color: rgba(255, 255, 255, .26); background: rgba(255, 255, 255, .07); }
+  #jogo-op-pop .op-modo b { font-size: 13.5px; font-weight: 800; }
+  #jogo-op-pop .op-modo small { font-size: 11px; opacity: .62; }
+  #jogo-op-pop .op-modo em { position: absolute; top: -7px; right: 8px; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-style: normal; font-weight: 800; text-transform: uppercase; letter-spacing: .04em;
+    background: var(--vc-rosa, #ff3d8b); color: #fff; }
+  #jogo-op-pop .op-modo.on { border-color: var(--vc-rosa, #ff3d8b); background: rgba(255, 61, 139, .14); box-shadow: inset 0 0 0 1px var(--vc-rosa, #ff3d8b); }
+  #jogo-op-pop .op-modo.on small { opacity: .9; }
+  #jogo-op-pop .op-linha { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .12);
+    background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+  #jogo-op-pop .op-linha small { font-weight: 500; opacity: .55; }
+  #jogo-op-pop .op-linha:hover { background: rgba(255, 255, 255, .06); }
+  #jogo-op-pop .op-avancado summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; font-weight: 700; list-style: none; }
+  #jogo-op-pop .op-avancado summary::-webkit-details-marker { display: none; }
+  #jogo-op-pop .op-avancado summary::before { content: '▸'; opacity: .6; transition: transform .15s; }
+  #jogo-op-pop .op-avancado[open] summary::before { transform: rotate(90deg); }
+  #jogo-op-pop .op-avancado summary small { font-weight: 500; opacity: .55; display: inline; }
+  #jogo-op-pop .op-av-corpo { display: grid; gap: 9px; margin-top: 10px; }
+  #jogo-op-pop .op-av-corpo .jogo-presets { padding-bottom: 10px; }
+  #jogo-op-pop small { font-size: 11.5px; }
+  #jogo-op-pop .jogo-op-vol > span:first-child small { display: block; }
   .jogo-op-pop #jg-sala { justify-content: center; text-decoration: none; color: var(--vc-sol); }
   /* a ordem: ícones e ajustes primeiro; a fila, o WhatsApp e o Alugar no fim, depois do separador (o fim da barra é a ação) */
   #focus .focus-actions > .jg-sep { order: 17; }
@@ -404,24 +496,47 @@
       <button type="button" class="secondary small" id="jg-controle" hidden title="Abre a janela do navegador para escolher o DualSense ligado neste PC (USB ou Bluetooth)">🎮 Conectar controle</button>
       <span class="jogo-op-wrap" id="focus-jogo-op-wrap" hidden>
         <button type="button" class="secondary small" id="focus-jogo-op" aria-haspopup="true" aria-expanded="false" title="Opções do modo jogo">Opções</button>
+        <!-- 2026-12-03 (pedido do usuário): o menu em grupos, em palavras de jogador. Em cima, 3 escolhas de imagem além
+             do Automático (os mesmos data-preset da grade); a grade 720p/1080p e as opções técnicas ficam no Avançado -->
         <span class="jogo-op-pop" id="jogo-op-pop" hidden>
-          <label><input type="checkbox" data-op="liso"><span>Imagem mais lisa <small>(vídeo normal: +40 ms de atraso)</small></span></label>
-          <label><input type="checkbox" data-op="rapido"><span>Menos atraso <small>(imagem em 720p)</small></span></label>
-          <label><input type="checkbox" data-op="menuAuto"><span>Menu do jogo automático <small>(mouse solto quando o jogo mostra o cursor)</small></span></label>
-          <label><input type="checkbox" data-op="turbo"><span>Modo turbo <small>(imagem sem buffer: bem menos atraso)</small></span></label>
-          <label><input type="checkbox" data-op="turboLiso"><span>Turbo liso <small>(+~20 ms: quadros no ritmo certo)</small></span></label>
-          <label><input type="checkbox" data-op="preencher"><span>Preencher a tela <small>(sem faixas pretas: corta um pouco das bordas)</small></span></label>
-          <label><input type="checkbox" id="jg-nitidez"><span>Realce de nitidez <small>(contornos mais nítidos; custa placa de vídeo e o Turbo da TV não usa)</small></span></label>
-          <label><input type="checkbox" id="jg-tratamento"><span>Tratamento de imagem <small>(céu e sombras sem degraus, com um grão fino; o Turbo da TV não usa)</small></span></label>
-          <label><input type="checkbox" data-op="selo"><span>Mostrar desempenho</span></label>
-          <label><input type="checkbox" data-op="avisos"><span>Tecla nos avisos do jogo <small>(PS5: o △ de "Arrombar" mostra a tecla que faz o △)</small></span></label>
-          <label><input type="checkbox" data-op="vibrar"><span>Vibrar com o jogo <small>(PS5: o controle ligado neste PC treme)</small></span></label>
-          <label class="jogo-op-vol"><span>Sensibilidade do mouse <small>(PS5 e Switch: o mouse vira o analógico)</small></span>
-            <span class="jogo-op-vol-linha"><input type="range" id="jogo-mouse-sens" min="0.3" max="6" step="0.1" value="6" aria-label="Sensibilidade do mouse"><output id="jogo-mouse-sens-n">6.0×</output></span></label>
-          <label class="jogo-op-lossless"><span>Lossless Scaling neste PC <small>(ligue com Ctrl+Alt+S; aqui só para o desempenho contar os quadros gerados)</small></span>
-            <select id="jogo-lossless"><option value="0">Não uso</option><option value="2">×2</option><option value="3">×3</option><option value="4">×4</option></select></label>
-          <button type="button" class="secondary small" id="jogo-touchpad" hidden>Usar o DualSense direto</button>
-          <button type="button" class="secondary small" id="jogo-mapear" hidden>Mapear teclas (qual tecla é cada botão)</button>
+          <span class="op-sec">
+            <span class="op-tit">Imagem</span>
+            <span class="op-modos" role="radiogroup" aria-label="Imagem">
+              <button type="button" class="op-modo" role="radio" aria-checked="false" data-preset="auto"><b>Automático</b><small data-auto-estado>escolhe o melhor para você</small><em>recomendado</em></button>
+              <button type="button" class="op-modo" role="radio" aria-checked="false" data-preset="17" title="1080p, como no modo TV"><b>Melhor imagem</b><small>1080p liso</small></button>
+              <button type="button" class="op-modo" role="radio" aria-checked="false" data-preset="15" title="720p Turbo rápido"><b>Menos atraso</b><small>720p, resposta mais rápida</small></button>
+              <button type="button" class="op-modo" role="radio" aria-checked="false" data-preset="13" title="720p Turbo liso"><b>Internet fraca</b><small>720p mais leve</small></button>
+            </span>
+            <button type="button" class="op-linha" data-testar><span>Testar a conexão</span><small data-teste-estado>direto e TURN</small></button>
+          </span>
+          <span class="op-sec">
+            <span class="op-tit">Controle e mouse</span>
+            <button type="button" class="op-teclas" id="jogo-mapear" hidden><span class="op-teclas-ic" aria-hidden="true">⌨</span><span><b>Teclas do controle</b><small>veja e troque qual tecla é cada botão</small></span><i aria-hidden="true">›</i></button>
+            <label class="jogo-op-vol"><span>Sensibilidade do mouse <small>PS5 e Switch: o mouse vira o analógico</small></span>
+              <span class="jogo-op-vol-linha"><input type="range" id="jogo-mouse-sens" min="0.3" max="6" step="0.1" value="6" aria-label="Sensibilidade do mouse"><output id="jogo-mouse-sens-n">6.0×</output></span></label>
+            <label><input type="checkbox" data-op="menuAuto"><span>Menu do jogo automático <small>mouse solto quando o jogo mostra o cursor</small></span></label>
+            <label><input type="checkbox" data-op="avisos"><span>Tecla nos avisos do jogo <small>o △ de "Arrombar" mostra a tecla certa</small></span></label>
+            <label><input type="checkbox" data-op="vibrar"><span>Vibrar com o jogo <small>o controle ligado neste PC treme</small></span></label>
+            <button type="button" class="secondary small" id="jogo-touchpad" hidden>Usar o DualSense direto</button>
+          </span>
+          <span class="op-sec">
+            <span class="op-tit">Tela</span>
+            <label><input type="checkbox" data-op="preencher"><span>Preencher a tela <small>sem faixas pretas, corta um pouco das bordas</small></span></label>
+            <label><input type="checkbox" data-op="selo"><span>Mostrar desempenho <small>qualidade e quadros por segundo na barra</small></span></label>
+          </span>
+          <details class="op-avancado" id="op-avancado">
+            <summary>Avançado <small>todos os modos da imagem</small></summary>
+            <span class="op-av-corpo" id="op-presets-av">
+              <label><input type="checkbox" data-op="turbo"><span>Modo turbo <small>imagem sem buffer: bem menos atraso</small></span></label>
+              <label><input type="checkbox" data-op="turboLiso"><span>Turbo liso <small>+~20 ms: quadros no ritmo certo</small></span></label>
+              <label><input type="checkbox" data-op="rapido"><span>Imagem em 720p <small>menos atraso</small></span></label>
+              <label><input type="checkbox" data-op="liso"><span>Imagem mais lisa <small>vídeo normal: +40 ms de atraso</small></span></label>
+              <label><input type="checkbox" id="jg-nitidez"><span>Realce de nitidez <small>contornos mais nítidos; custa placa de vídeo e o Turbo da TV não usa</small></span></label>
+              <label><input type="checkbox" id="jg-tratamento"><span>Tratamento de imagem <small>céu e sombras sem degraus, com um grão fino; o Turbo da TV não usa</small></span></label>
+              <label class="jogo-op-lossless"><span>Lossless Scaling neste PC <small>ligue com Ctrl+Alt+S; aqui só para o desempenho contar os quadros gerados</small></span>
+                <select id="jogo-lossless"><option value="0">Não uso</option><option value="2">×2</option><option value="3">×3</option><option value="4">×4</option></select></label>
+            </span>
+          </details>
           <a class="secondary small" id="jg-sala" href="/?sala=principal">Ir para a sala 3D</a>
         </span>
       </span>
