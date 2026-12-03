@@ -99,6 +99,7 @@ test('a vitrine diz o teste grátis, o preço com a promoção, o PS5 livre e de
   assert.equal(v.ligada, true);
   assert.equal(v.testeMin, 3);
   assert.deepEqual(v.precoAgora, { valor: 1500, moeda: 'brl' });
+  assert.deepEqual(v.precoHora, { valor: 1500, moeda: 'brl' }); // a mentira da Stripe dá o mesmo preço aos dois produtos
   assert.equal(v.promo, 990);
   assert.equal(v.jogoPs5, 'GTA 6');
   assert.deepEqual(v.maquinas.ps5, { ocupada: false });

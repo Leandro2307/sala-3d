@@ -101,6 +101,38 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   const movs = new Map();
   const funilPorIp = new Map(); // ip -> { minuto, n } (POST /lan/funil)
 
+  // As capas dos jogos do PC no aluguel (pedido de 2026-12-03: metade estava sem imagem). Dois casos:
+  // - instalado fora da Steam (Epic, Rockstar): o PC não manda o número da Steam; os conhecidos vêm pelo nome;
+  // - jogo novo na Steam (BOMBANANA!): a capa 600x900 do endereço antigo dá 404 (a Steam pôs as novas num caminho com
+  //   hash); aí vale o header_image da loja (appdetails), guardado por 1 dia.
+  // capa: a url a usar (null: a página tenta a 600x900 de sempre e, sem ela, mostra o nome).
+  const STEAM_POR_NOME = { 'god of war': '1593500', 'red dead redemption 2': '1174180', 'rocket league': '252950', 'grand theft auto v': '271590', 'gta v': '271590' };
+  const capasSteam = new Map(); // id -> { capa, ate }
+  const normal = (n) => String(n || '').toLowerCase().replace(/[®™]/g, '').trim();
+  async function capaSteam(id) {
+    const c = capasSteam.get(id);
+    if (c && c.ate > Date.now()) return c.capa;
+    let capa = null;
+    try {
+      const alta = `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`;
+      const r = await fetch(alta, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
+      if (r.ok) capa = alta;
+      else {
+        const j = await fetch(`https://store.steampowered.com/api/appdetails?appids=${id}&filters=basic`, { signal: AbortSignal.timeout(5000) }).then((x) => x.json());
+        capa = j?.[id]?.data?.header_image || null;
+      }
+    } catch { /* sem resposta: tenta de novo daqui a 10 min */ capasSteam.set(id, { capa: null, ate: Date.now() + 10 * 60_000 }); return null; }
+    capasSteam.set(id, { capa, ate: Date.now() + 86400_000 });
+    return capa;
+  }
+  async function comCapas(jogos) {
+    return Promise.all((jogos || []).map(async (j) => {
+      const steam = j.steam || STEAM_POR_NOME[normal(j.nome)] || null;
+      const capa = steam && /^\d{1,10}$/.test(String(steam)) ? await capaSteam(String(steam)) : null;
+      return { ...j, steam, capa };
+    }));
+  }
+
   // quantas contas jogaram hoje (Brasília) nesta sala: o teste grátis ou uma vez paga que já começou
   function jogaramHoje(sala, agora = Date.now()) {
     const hoje = diaDe(agora);
@@ -614,7 +646,9 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       if (!cfg?.ligada) return res.json({ ok: true, ligada: false });
       const agora = Date.now();
       let pAgora = null;
+      let pHora = null;
       try { pAgora = CHAVE ? await lerPreco(PRODUTO_AGORA) : null; } catch { /* sem preço: a entrada não mostra */ }
+      try { pHora = CHAVE ? await lerPreco(PRODUTO) : null; } catch { /* idem */ }
       const maquinas = {};
       for (const m of Object.keys(MAQUINAS)) {
         const j = jogadorAgora(sala, m, agora);
@@ -624,6 +658,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         ok: true, ligada: true, agora,
         testeMin: Number.isInteger(cfg.testeMin) ? cfg.testeMin : 2,
         precoAgora: pAgora ? { valor: pAgora.valor, moeda: pAgora.moeda } : null,
+        precoHora: pHora ? { valor: pHora.valor, moeda: pHora.moeda } : null, // a hora da agenda (R$ 10 em 2026-12-03)
         promo: pAgora && PROMO_CENTAVOS < pAgora.valor ? PROMO_CENTAVOS : null,
         jogaramHoje: jogaramHoje(sala, agora),
         maquinas, jogoPs5: JOGO_PS5,
@@ -690,7 +725,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     // os jogos do PC da casa, para escolher ao alugar o PC
     app.post('/lan/jogos', json, async (req, res) => {
       const jogos = await jogosDaSala(idDaSala(req.body?.sala)).catch(() => []);
-      res.json({ ok: true, jogos });
+      res.json({ ok: true, jogos: await comCapas(jogos) });
     });
 
     // as minhas reservas daqui para a frente

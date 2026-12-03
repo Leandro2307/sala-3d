@@ -37,6 +37,11 @@
   .ja-horas b { min-width: 34px; text-align: center; }
   .ja-horas button { font-size: 18px; padding: 2px 12px; }
   .ja-ou { margin: 0 0 8px; }
+  /* o "jogar agora" e o combo depois das horas da agenda (2026-12-03): um respiro antes de cada um */
+  #ja-ou, #pac-ou { margin: 22px 0 8px; }
+  /* o preço da hora da agenda no título (R$ 10, 2026-12-03) */
+  .preco-hora { margin-left: 4px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 800; }
+  .preco-hora[hidden] { display: none; }
   /* a 1ª hora mais barata logo depois do teste grátis */
   .ja-promo { justify-self: start; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12.5px; font-weight: 700; }
   .ja-promo[hidden] { display: none; }
@@ -129,6 +134,9 @@
   .jogo { position: relative; display: grid; padding: 0; overflow: hidden; text-align: left; font-weight: 600; border-radius: 12px; }
   .jogo .capa { position: relative; display: grid; place-items: center; aspect-ratio: 2 / 3; background: linear-gradient(160deg, #1d2333, #0d1017); font-size: 34px; color: var(--muted); }
   .jogo .capa img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* sem capa (Minecraft, Zelda…): o nome grande num fundo da cor do jogo */
+  .jogo .capa .sem-capa { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; text-align: center; font-size: 19px; font-weight: 800; line-height: 1.15; color: #fff;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, .45); background: linear-gradient(160deg, hsl(var(--h) 55% 38%), hsl(calc(var(--h) + 40) 60% 16%)); }
   .jogo .capa img.icone { position: static; width: 56%; height: auto; object-fit: contain; }
   .jogo span { padding: 6px 8px 8px; font-size: 12.5px; line-height: 1.25; }
   .jogo[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
@@ -251,38 +259,9 @@
 
   <section class="card" id="agenda" hidden>
     <div class="row spread" style="margin-bottom:10px">
-      <h2 style="margin:0"><span class="passo" id="passo-agenda">2</span>Dia e horas <span id="maquina-nome"></span></h2>
+      <h2 style="margin:0"><span class="passo" id="passo-agenda">2</span>Dia e horas <span id="maquina-nome"></span><span class="preco-hora" id="preco-hora" hidden></span></h2>
       <span class="agora" id="agora"></span>
     </div>
-    <div class="ja" id="ja" hidden>
-      <div class="ja-txt"><b>Jogar agora</b><span class="ja-promo" id="ja-promo" hidden></span><small id="ja-quando"></small></div>
-      <div class="ja-horas">
-        <button type="button" class="link" id="ja-menos" aria-label="Menos uma hora">−</button>
-        <b id="ja-n">1 h</b>
-        <button type="button" class="link" id="ja-mais" aria-label="Mais uma hora">+</button>
-      </div>
-      <button type="button" class="primary" id="ja-pagar">Pagar e jogar</button>
-      <button type="button" class="primary" id="ja-usar" hidden>Usar do banco e jogar</button>
-    </div>
-    <p class="whats-pagar" id="ja-whats" hidden>Prefere pagar pelo WhatsApp? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Chame aqui</a></p>
-    <div class="combo" id="pacote" hidden>
-      <div class="combo-topo">
-        <b id="pac-titulo">Combo</b><span class="pac-selo" id="pac-pct">20% off</span>
-      </div>
-      <p class="sub" id="pac-txt">O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.</p>
-      <div class="pac-campos">
-        <label>Começa <select id="pac-dia"></select></label>
-        <label>Às <select id="pac-hora"></select></label>
-        <label>Horas por dia <select id="pac-horas"></select></label>
-        <label>Dias seguidos <select id="pac-dias"></select></label>
-      </div>
-      <div class="row spread combo-pe">
-        <span id="pac-resumo" class="sub"></span>
-        <button type="button" class="primary" id="pac-pagar">Pagar combo</button>
-      </div>
-    </div>
-    <p class="dica" id="pac-ou" hidden>Ou escolha horas avulsas:</p>
-    <p class="dica ja-ou" id="ja-ou" hidden>Ou escolha um horário na agenda:</p>
     <div class="dias" id="dias"></div>
     <p class="dica" id="dica-horas">Clique na <b>primeira</b> e na <b>última</b> hora para pegar o intervalo (quantas quiser). Horário de Brasília.</p>
     <div class="horas" id="horas"></div>
@@ -299,6 +278,36 @@
       </div>
     </div>
     <p class="whats-pagar">Prefere pagar pelo WhatsApp? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Chame aqui</a></p>
+    <!-- 2026-12-03 (pedido do usuário): as horas da agenda (R$ 10) primeiro; o "jogar agora" e o combo vêm depois -->
+    <p class="dica ja-ou" id="ja-ou" hidden>Quer começar já, no minuto seguinte?</p>
+    <div class="ja" id="ja" hidden>
+      <div class="ja-txt"><b>Jogar agora</b><span class="ja-promo" id="ja-promo" hidden></span><small id="ja-quando"></small></div>
+      <div class="ja-horas">
+        <button type="button" class="link" id="ja-menos" aria-label="Menos uma hora">−</button>
+        <b id="ja-n">1 h</b>
+        <button type="button" class="link" id="ja-mais" aria-label="Mais uma hora">+</button>
+      </div>
+      <button type="button" class="primary" id="ja-pagar">Pagar e jogar</button>
+      <button type="button" class="primary" id="ja-usar" hidden>Usar do banco e jogar</button>
+    </div>
+    <p class="whats-pagar" id="ja-whats" hidden>Prefere pagar pelo WhatsApp? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Chame aqui</a></p>
+    <p class="dica" id="pac-ou" hidden>Vai jogar vários dias? No combo a hora sai mais barata:</p>
+    <div class="combo" id="pacote" hidden>
+      <div class="combo-topo">
+        <b id="pac-titulo">Combo</b><span class="pac-selo" id="pac-pct">20% off</span>
+      </div>
+      <p class="sub" id="pac-txt">O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.</p>
+      <div class="pac-campos">
+        <label>Começa <select id="pac-dia"></select></label>
+        <label>Às <select id="pac-hora"></select></label>
+        <label>Horas por dia <select id="pac-horas"></select></label>
+        <label>Dias seguidos <select id="pac-dias"></select></label>
+      </div>
+      <div class="row spread combo-pe">
+        <span id="pac-resumo" class="sub"></span>
+        <button type="button" class="primary" id="pac-pagar">Pagar combo</button>
+      </div>
+    </div>
   </section>
 
   <section class="card" id="whats" hidden>
@@ -339,6 +348,8 @@
   let jogos = []; // os jogos do PC da casa
   let jogo = null; // o escolhido (id)
   let bancoH = null; // banco de horas da conta nesta sala: { saldo, comprando, desmarcaH, maxCompra, pagar, preco } (/lan/minhas)
+  // a cor do quadro sem capa: um tom fixo por nome (o mesmo jogo sempre com a mesma cor)
+  const matiz = (t) => [...String(t)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const CAPA_STEAM = (id) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`;
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -762,8 +773,10 @@
     $('#passo-jogo').hidden = maquina !== 'pc' || !jogos.length;
     $('#passo-agenda').textContent = $('#passo-jogo').hidden ? '2' : '3';
     $('#jogos').innerHTML = jogos.map((j) => {
-      const capa = j.steam ? `<img src="${CAPA_STEAM(j.steam)}" alt="" loading="lazy" onerror="this.remove()">` : '';
-      const icone = j.icone ? `<img class="icone" src="${j.icone}" alt="">` : esc(j.nome.trim()[0] || '?');
+      // a capa: a que o servidor achou (lanhouse.js comCapas) ou a 600x900 da Steam; sem nenhuma, o nome em destaque
+      const url = j.capa || (j.steam ? CAPA_STEAM(j.steam) : null);
+      const capa = url ? `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+      const icone = j.icone ? `<img class="icone" src="${j.icone}" alt="">` : `<b class="sem-capa" style="--h:${matiz(j.nome)}">${esc(j.nome)}</b>`;
       return `<button type="button" class="jogo" data-jogo="${esc(j.id)}" aria-pressed="${j.id === jogo}"><div class="capa">${icone}${capa}</div><span>${esc(j.nome)}</span></button>`;
     }).join('');
     resumo();
@@ -796,6 +809,8 @@
     }
     dados = r;
     dia = r.dia;
+    $('#preco-hora').hidden = !r.preco;
+    if (r.preco) $('#preco-hora').textContent = `${dinheiro(r.preco.valor, r.preco.moeda)} a hora`;
     horasDoDia.set(r.dia, r.horas);
     // as escolhidas que deixaram de estar livres saem
     const livres = new Set(r.horas.filter((h) => h.estado === 'livre').map((h) => h.inicio));

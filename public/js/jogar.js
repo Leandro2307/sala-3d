@@ -168,7 +168,7 @@ async function mostrarVitrine() {
   if (v.precoAgora) {
     preco.innerHTML = v.promo && v.testeMin
       ? `Gostou? Logo depois do teste, a 1ª hora sai por <b>${reais(v.promo)}</b>`
-      : `A hora sai por <b>${reais(v.precoAgora.valor)}</b>, no Pix ou no cartão`;
+      : `A hora sai por <b>${reais((v.precoHora || v.precoAgora).valor)}</b>, no Pix ou no cartão`;
   }
   const ps5 = v.maquinas?.ps5;
   const status = $('#en-status');
@@ -1021,9 +1021,11 @@ function mostrarBotaoGrande() {
       tit = minTeste() ? 'Jogar grátis' : `Jogar no ${nome}`;
       sub = minTeste() ? `${minTeste()} min de teste, sem cadastro` : '';
     } else if (lanLivre(m) && livreNaFila(m) && !testeDeOutro(m)) {
+      // o preço da agenda (R$ 10, pedido de 2026-12-03): o toque abre o aluguel com a hora de agora já escolhida
       acao = 'alugar';
-      tit = 'Alugar e jogar agora';
-      sub = vitrineDados?.precoAgora ? `${reais(vitrineDados.precoAgora.valor)} a hora, no Pix ou cartão` : 'No Pix ou cartão, começa em 1 minuto';
+      tit = 'Alugar e jogar';
+      const p = vitrineDados?.precoHora || vitrineDados?.precoAgora;
+      sub = p ? `${reais(p.valor)} a hora, no Pix ou cartão` : 'No Pix ou cartão';
     }
   }
   grande.dataset.acao = acao;
@@ -2762,7 +2764,12 @@ function sairDoJogo() {
 for (const id of ['#focus-jogo', '#jg-jogar']) {
   $(id).addEventListener('click', (e) => {
     e.currentTarget.blur();
-    if (e.currentTarget.dataset.acao === 'alugar' && st.alvo && !controle.jogo) return void abrirAluguel({ maquina: maquinaDaTela(st.alvo.sh), agora: true });
+    if (e.currentTarget.dataset.acao === 'alugar' && st.alvo && !controle.jogo) {
+      // a hora cheia de agora, já escolhida na agenda (a /lan tira se não estiver livre)
+      const inicio = Math.floor(Date.now() / 3600_000) * 3600_000;
+      const dia = new Date(inicio - 3 * 3600_000).toISOString().slice(0, 10); // Brasília
+      return void abrirAluguel({ maquina: maquinaDaTela(st.alvo.sh), dia, inicio });
+    }
     alternarJogo();
   });
 }

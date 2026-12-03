@@ -106,6 +106,8 @@
   .focus-bar .lan-vez.acabando { background: rgba(255, 61, 139, .2); border-color: rgba(255, 61, 139, .55); color: #ffd1e3; }
   #focus .focus-bar { flex-wrap: nowrap; }
   #focus .jg-esq { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+  /* o brilho da bolinha "ao vivo" passa da caixa dela: um respiro por dentro (o overflow cortava) sem mexer no lugar */
+  #focus .jg-esq { padding: 8px; margin: -8px; }
   #focus .jg-esq .lan-vez { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #focus .focus-name { flex: none; white-space: nowrap; }
   #focus .focus-actions { flex: none; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; align-items: center; }
