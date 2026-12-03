@@ -640,7 +640,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         .map((r) => ({
           sala: r.sala, maquina: MAQUINAS[maquinaDe(r.maquina)], jogo: r.jogoNome || null, inicio: r.inicio, dia: diaDe(r.inicio), hora: horaDe(r.inicio), status: r.status, fimCedo: r.fimCedo || null,
           // do banco de horas: o id para desmarcar, e se ainda dá (até BANCO_DESMARCA_MS antes)
-          ...(r.sessao === BANCO ? { banco: true, id: r.id, desmarca: r.status === 'paga' && r.inicio - agora >= BANCO_DESMARCA_MS } : {}),
+          ...(r.sessao === BANCO ? { banco: true, id: r.id, desmarca: r.status === 'paga' && !r.agoraHoras && r.inicio - agora >= BANCO_DESMARCA_MS } : {}),
         }));
       // o saldo do banco de horas na sala da página e a compra dele esperando o pagamento
       const sala = req.body?.sala != null ? idDaSala(req.body.sala) : null;
@@ -671,10 +671,16 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       }
       // daqui até criar as reservas e o movimento não há await: ninguém pega a hora nem gasta o saldo no meio
       const agora = Date.now();
-      const inicios = [...new Set(Array.isArray(b.inicios) ? b.inicios : [])].map(Number).sort((a, c) => a - c);
+      // "Jogar agora" com o saldo (b.agora, b.horas; pedido de 2026-12-03): igual ao pago (planoAgora), começa no
+      // minuto seguinte e gasta n horas do banco. As horas seguradas passam de n (a 1ª começa no meio), o saldo não
+      const nAgora = b.agora === true ? Math.floor(Number(b.horas)) : 0;
+      if (b.agora === true && !(nAgora >= 1 && nAgora <= MAX_HORAS)) return res.json({ ok: false, erro: 'Escolha quantas horas.' });
+      const plano = nAgora ? planoAgora(sala, maquina, conta, cfg, nAgora, agora) : null;
+      if (plano?.erro) return res.json({ ok: false, erro: plano.erro });
+      const inicios = plano ? plano.slots : [...new Set(Array.isArray(b.inicios) ? b.inicios : [])].map(Number).sort((a, c) => a - c);
       if (!inicios.length) return res.json({ ok: false, erro: 'Escolha pelo menos um horário.' });
-      if (inicios.length > MAX_HORAS) return res.json({ ok: false, erro: 'Horários demais de uma vez.' });
-      if (inicios.includes(Math.floor(agora / HORA) * HORA)) {
+      if (inicios.length > MAX_HORAS + 1) return res.json({ ok: false, erro: 'Horários demais de uma vez.' });
+      if (plano || inicios.includes(Math.floor(agora / HORA) * HORA)) {
         const primeiro = filaBloqueia?.(sala, maquina, conta);
         if (primeiro) return res.json({ ok: false, erro: `${primeiro} é o 1º da fila do ${MAQUINAS[maquina]} e tem a preferência agora. Entre na fila no /jogar para ser chamado, ou escolha um horário mais à frente.` });
       }
@@ -688,21 +694,26 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         if (tem?.conta === conta && tem.status === 'pendente') return res.json({ ok: false, erro: `Você tem um pagamento aberto para ${quando}. Pague por ele ou espere ele vencer (até 30 min) para usar as horas do banco.` });
         if (tem) return res.json({ ok: false, erro: `${quando[0].toUpperCase()}${quando.slice(1)} acabaram de ser reservadas. Escolha outro horário.` });
       }
-      const n = inicios.length;
+      const n = plano ? nAgora : inicios.length;
       const saldo = saldoHoras(sala, conta);
       if (saldo < n) return res.json({ ok: false, erro: saldo ? `Você tem ${saldo} hora${saldo > 1 ? 's' : ''} no banco e escolheu ${n}.` : 'Você não tem horas no banco de horas.' });
       const dublagem = maquina === 'ps5' && b.dublagem === false ? 0 : null;
       const lista = inicios.map((inicio) => ({
         id: crypto.randomBytes(12).toString('hex'), sala, maquina, conta, inicio, status: 'paga', sessao: BANCO, expira: inicio + HORA, criada: agora,
         jogo: jogo?.id || null, jogoNome: jogo?.nome || null, dublagem,
+        ...(plano ? { agoraHoras: nAgora } : {}),
       }));
+      // jogar agora: a última hora acaba no meio (a mesma hora e minuto, n horas depois)
+      if (plano && plano.fim < inicios.at(-1) + HORA) Object.assign(lista.at(-1), { fimCedo: plano.fim, expira: plano.fim });
       for (const r of lista) reservas.set(r.id, r);
       const m = novoMov({ sala, conta, delta: -n, motivo: 'usou' });
       for (const r of lista) await guardar(r);
       await guardarMov(m);
+      if (plano) await acertarFimAgora(lista, agora);
       aoMudar?.(sala);
-      console.log(`[lan] ${sala} ${MAQUINAS[maquina]} (${conta}): ${n} h do banco de horas (${inicios.map((i) => `${diaDe(i)} ${horaDe(i)}h`).join(', ')}), saldo ${saldoHoras(sala, conta)} h`);
-      res.json({ ok: true, horas: lista.map((r) => ({ maquina: MAQUINAS[maquina], jogo: r.jogoNome, dia: diaDe(r.inicio), hora: horaDe(r.inicio) })), saldo: saldoHoras(sala, conta) });
+      if (plano) console.log(`[lan] ${sala} ${MAQUINAS[maquina]} (${conta}): jogar agora com ${n} h do banco de horas, saldo ${saldoHoras(sala, conta)} h`);
+      else console.log(`[lan] ${sala} ${MAQUINAS[maquina]} (${conta}): ${n} h do banco de horas (${inicios.map((i) => `${diaDe(i)} ${horaDe(i)}h`).join(', ')}), saldo ${saldoHoras(sala, conta)} h`);
+      res.json({ ok: true, horas: lista.map((r) => ({ maquina: MAQUINAS[maquina], jogo: r.jogoNome, dia: diaDe(r.inicio), hora: horaDe(r.inicio) })), saldo: saldoHoras(sala, conta), ...(plano ? { agora: { inicio: plano.inicio, fim: plano.fim, horas: nAgora } } : {}) });
     });
 
     // Banco de horas: desmarcar uma hora marcada com o saldo (até BANCO_DESMARCA_MS antes): ela volta ao saldo
@@ -713,6 +724,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const r = reservas.get(String(b.id ?? ''));
       if (!r || r.conta !== conta || r.sessao !== BANCO || r.status !== 'paga') return res.json({ ok: false, erro: 'Esse horário já foi desmarcado ou não existe mais.' });
       const agora = Date.now();
+      if (r.agoraHoras) return res.json({ ok: false, erro: 'O "Jogar agora" já começou e não dá para desmarcar.' });
       if (r.inicio - agora < BANCO_DESMARCA_MS) return res.json({ ok: false, erro: `Só dá para desmarcar até ${BANCO_DESMARCA_MS / HORA} horas antes. Essa hora já fica com você.` });
       r.expira = 0;
       const m = novoMov({ sala: r.sala, conta, delta: 1, motivo: 'desmarcou' });

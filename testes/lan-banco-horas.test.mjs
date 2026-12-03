@@ -212,3 +212,41 @@ test('fora do horário de aluguel ou hora que já passou: recusa', async (t) => 
   assert.deepEqual(p.bancoHoras.saldos, [{ conta: 'rodrigo', horas: 3, comprando: 0 }]);
   assert.equal(p.bancoHoras.movimentos[0].motivo, 'dono');
 });
+
+test('jogar agora com o banco: começa no minuto seguinte, vai até a mesma hora e minuto e gasta só as n horas', async (t) => {
+  const { lan, post, token, rel, sessoes } = await montar(t);
+  await lan.darHoras({ sala: 's', conta: 'rodrigo', horas: 2 });
+  const tk = await token('rodrigo');
+  // antes das xx:10 não dá (igual ao pago)
+  rel.agora = as(14) + 5 * 60_000;
+  let r = await post('/lan/usar-horas', { token: tk, sala: 's', maquina: 'ps5', agora: true, horas: 1 });
+  assert.equal(r.ok, false);
+  rel.agora = as(14) + 22 * 60_000 + 30_000; // 14:22:30
+  // mais do que o saldo: recusa
+  r = await post('/lan/usar-horas', { token: tk, sala: 's', maquina: 'ps5', agora: true, horas: 3 });
+  assert.equal(r.ok, false);
+  assert.match(r.erro, /2 horas no banco e escolheu 3/);
+  r = await post('/lan/usar-horas', { token: tk, sala: 's', maquina: 'ps5', agora: true, horas: 2 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.saldo, 0); // 3 horas da agenda seguradas (14, 15, 16h), só 2 do saldo
+  assert.equal(r.agora.inicio, as(14) + 23 * 60_000);
+  assert.equal(r.agora.fim, as(16) + 23 * 60_000);
+  assert.equal(sessoes.size, 0); // sem Stripe
+  assert.equal(lan.jogadorAgora('s', 'ps5')?.conta, 'rodrigo');
+  assert.equal(lan.jogadorAgora('s', 'ps5')?.fim, as(16) + 23 * 60_000);
+  // outra pessoa não pega o meio; o resto da última hora fica livre
+  const tkAna = await token('ana');
+  r = await post('/lan/reservar', { token: tkAna, sala: 's', maquina: 'ps5', inicios: [as(15)] });
+  assert.equal(r.ok, false);
+  rel.agora = as(16) + 30 * 60_000;
+  assert.equal(lan.jogadorAgora('s', 'ps5'), null);
+  // o jogar agora não se desmarca
+  rel.agora = as(14) + 23 * 60_000;
+  const m = await post('/lan/minhas', { token: tk, sala: 's' });
+  assert.ok(m.lista.every((x) => x.banco && !x.desmarca));
+  // com a vez já dele, outro jogar agora é recusado
+  await lan.darHoras({ sala: 's', conta: 'rodrigo', horas: 1 });
+  r = await post('/lan/usar-horas', { token: tk, sala: 's', maquina: 'ps5', agora: true, horas: 1 });
+  assert.equal(r.ok, false);
+  assert.equal(lan.saldoHoras('s', 'rodrigo'), 1);
+});

@@ -246,6 +246,7 @@
         <button type="button" class="link" id="ja-mais" aria-label="Mais uma hora">+</button>
       </div>
       <button type="button" class="primary" id="ja-pagar">Pagar e jogar</button>
+      <button type="button" class="primary" id="ja-usar" hidden>Usar do banco e jogar</button>
     </div>
     <div class="combo" id="pacote" hidden>
       <div class="combo-topo">
@@ -487,6 +488,13 @@
     const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
     $('#ja-pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : p ? `Pagar ${dinheiro(total, p.moeda)} e jogar` : 'Pagar e jogar';
     $('#ja-pagar').disabled = !!faltaJogo;
+    // banco de horas: com saldo, o jogar agora sai dele (sem pagar); o Pagar fica como a outra opção
+    const saldo = conta ? bancoH?.saldo || 0 : 0;
+    const usar = $('#ja-usar');
+    usar.hidden = !saldo;
+    usar.disabled = !!faltaJogo || jaN > saldo;
+    usar.textContent = faltaJogo ? 'Escolha o jogo' : jaN > saldo ? `No banco: só ${saldo} h` : `Usar ${jaN} h do banco e jogar (fica ${saldo - jaN} h)`;
+    $('#ja-pagar').classList.toggle('primary', !saldo || jaN > saldo);
   }
   $('#ja-menos').addEventListener('click', () => { jaN--; desenharJa(); });
   $('#ja-mais').addEventListener('click', () => { jaN++; desenharJa(); });
@@ -550,11 +558,13 @@
     aviso('O pagamento abriu numa aba nova. Depois de pagar, as horas aparecem aqui no banco de horas.', 'info');
   });
   // as horas escolhidas na agenda saem do banco (sem pagar)
-  $('#usar').addEventListener('click', async () => {
-    if (!conta || !escolhidas.size) return;
-    const botao = $('#usar');
+  $('#usar').addEventListener('click', () => { if (escolhidas.size) usarBanco({ inicios: [...escolhidas] }, $('#usar')); });
+  // jogar agora com o saldo: começa no minuto seguinte, como o pago
+  $('#ja-usar').addEventListener('click', () => usarBanco({ agora: true, horas: jaN }, $('#ja-usar')));
+  async function usarBanco(oQue, botao) {
+    if (!conta) return;
     botao.disabled = true;
-    const r = await post('/lan/usar-horas', { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, inicios: [...escolhidas], ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
+    const r = await post('/lan/usar-horas', { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
     botao.disabled = false;
     if (sairPorLogin(r)) return;
     if (r.erro === 'senha') {
@@ -566,12 +576,16 @@
       aviso(r.erro, 'erro');
       return carregar();
     }
+    if (r.agora) {
+      aviso(`Pronto, a vez é sua das ${hm(r.agora.inicio)} às ${hm(r.agora.fim)} (${r.agora.horas} h do banco de horas). Ficaram ${r.saldo} h no banco. Entre na sala com a sua conta para jogar.`, 'ok');
+      return carregar();
+    }
     escolhidas.clear();
     const h0 = r.horas[0] || {};
     const quando = r.horas.length > 6 ? `${r.horas.length} horas` : r.horas.map((h) => `${dataBr(h.dia)} às ${hh(h.hora)}`).join(', ');
     aviso(`Marcado com o banco de horas! ${h0.maquina || ''}${h0.jogo ? ` (${h0.jogo})` : ''}: ${quando}. Ficaram ${r.saldo} h no banco. Na hora, entre na sala com a sua conta para jogar.`, 'ok');
     carregar();
-  });
+  }
   // desmarcar uma hora do banco (até desmarcaH antes): volta para o saldo
   $('#minhas-lista').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-desmarcar]');
@@ -793,6 +807,7 @@
     bancoH = r.bancoHoras || null;
     desenharBanco();
     resumo();
+    desenharJa();
     $('#minhas-lista').innerHTML = r.lista.length
       ? r.lista.map((m) => {
         const tag = m.banco
