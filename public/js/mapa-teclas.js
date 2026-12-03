@@ -527,7 +527,7 @@ export class MapaTeclasPainel {
       <div class="mt-corpo">
         <div class="mt-desenho">${l === 'ps5' ? '<div class="mt-3d"></div>' : desenho(l)}
           <div class="mt-teste"><span class="mt-teste-tit">Teste</span><p class="mt-aviso" aria-live="polite">Aperte qualquer tecla para ver qual botão ela aperta.</p></div>
-          <button type="button" class="mt-testar" data-testar><span class="mt-testar-ic" aria-hidden="true">🎮</span><span><b>Clique aqui para testar com teclado e mouse</b><small>os cliques, a rodinha e o movimento do mouse também acendem o controle</small></span></button>
+          <button type="button" class="mt-testar" data-testar-controle><span class="mt-testar-ic" aria-hidden="true">🎮</span><span><b>Clique aqui para testar com teclado e mouse</b><small>os cliques, a rodinha e o movimento do mouse também acendem o controle</small></span></button>
           <div class="mt-faixa" hidden><b>Testando o controle</b><span>Aperte <kbd>F8</kbd> para sair</span></div>
         </div>
         <div class="mt-rolar">${html}</div>
@@ -549,7 +549,7 @@ export class MapaTeclasPainel {
     </div>`;
     const r = this.raiz;
     r.querySelectorAll('[data-fechar]').forEach((b) => b.addEventListener('click', () => this.fechar()));
-    r.querySelector('[data-testar]').addEventListener('click', () => this.entrarTeste());
+    r.querySelector('[data-testar-controle]').addEventListener('click', () => this.entrarTeste());
     r.querySelector('[data-restaurar]').addEventListener('click', () => {
       mapaTeclas.restaurar();
       this.avisar('Tudo de volta ao padrão.');
