@@ -190,6 +190,60 @@
     padding: 8px 14px; border-radius: 999px; background: rgba(18, 10, 34, .86); border: 1px solid rgba(255, 61, 139, .4); color: #f3e9ff; font-size: 13px; pointer-events: none; white-space: nowrap; }
   .en-gira { width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); border-top-color: var(--vc-laranja, #ff8a3d); animation: en-gira .8s linear infinite; }
   @keyframes en-gira { to { transform: rotate(360deg); } }
+  /* a fila ao lado do Modo jogo, em destaque (ciano → roxo); na fila, contornada */
+  #focus .focus-bar #lan-fila { background: linear-gradient(90deg, #1fb6d9, var(--vc-roxo)); border: 0; color: #fff; font-weight: 800;
+    text-shadow: 0 1px 2px rgba(10, 0, 40, .45); box-shadow: 0 4px 16px rgba(66, 227, 255, .3); }
+  #focus .focus-bar #lan-fila.na-fila { background: rgba(66, 227, 255, .12); border: 1px solid var(--vc-ciano); color: var(--vc-ciano); box-shadow: none; text-shadow: none; }
+  #focus .focus-bar #lan-fila:hover { filter: brightness(1.1); }
+  /* o cartão da vez de outra pessoa, embaixo no meio da imagem */
+  #jg-vez-card { position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%); z-index: 3; width: min(600px, 94vw); padding: 16px 20px 18px;
+    border-radius: 20px; background: linear-gradient(180deg, rgba(18, 10, 34, .88), rgba(29, 15, 53, .9)); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 18px 60px rgba(0, 0, 0, .6); color: var(--vc-texto); overflow: hidden; }
+  #jg-vez-card[hidden], body.jg-jogando #jg-vez-card { display: none; }
+  #jg-vez-card::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+    background: linear-gradient(90deg, var(--vc-rosa), var(--vc-laranja) 45%, var(--vc-roxo) 80%, var(--vc-ciano)); }
+  .vc-topo { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .8px; }
+  .vc-ao-vivo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: rgba(255, 61, 139, .18); color: #ffd1e3; }
+  .vc-ao-vivo::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--vc-rosa); box-shadow: 0 0 8px var(--vc-rosa); animation: vc-pisca 1.4s ease-in-out infinite; }
+  @keyframes vc-pisca { 50% { opacity: .35; } }
+  .vc-maq { padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--vc-apagado); }
+  .vc-meio { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+  .vc-avatar { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--vc-degrade);
+    font-size: 24px; font-weight: 900; color: #fff; text-shadow: 0 1px 2px rgba(80, 0, 30, .45); box-shadow: 0 0 0 3px rgba(255, 61, 139, .25); }
+  .vc-quem { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.15; }
+  .vc-quem b { font-size: 24px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vc-quem span { color: var(--vc-apagado); font-size: 15px; }
+  .vc-tempo { flex: none; display: grid; justify-items: end; line-height: 1.1; }
+  .vc-tempo small { color: var(--vc-apagado); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; }
+  .vc-tempo strong { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; background: var(--vc-degrade); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .vc-tempo.longo strong { font-size: 16px; }
+  .vc-fila { margin: 12px 0 0; padding: 8px 12px; border-radius: 12px; background: rgba(66, 227, 255, .1); border: 1px solid rgba(66, 227, 255, .3); color: var(--vc-ciano); font-size: 14px; font-weight: 700; }
+  .vc-fila[hidden] { display: none; }
+  .vc-dica { margin: 12px 0 0; color: #e9ddf3; font-size: 15px; }
+  .vc-bts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .vc-bt { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 44px; padding: 0 16px; border: 0; border-radius: 999px;
+    font: inherit; font-size: 15px; font-weight: 800; color: #fff; cursor: pointer; white-space: nowrap; text-shadow: 0 1px 2px rgba(10, 0, 40, .4); }
+  .vc-bt:hover { filter: brightness(1.1); }
+  .vc-bt:disabled { opacity: .6; cursor: default; }
+  .vc-bt[hidden] { display: none; }
+  .vc-bt svg { width: 16px; height: 16px; flex: none; }
+  .vc-bt-fila { background: linear-gradient(90deg, #1fb6d9, var(--vc-roxo)); box-shadow: 0 4px 16px rgba(66, 227, 255, .3); }
+  .vc-bt-fila.na-fila { background: rgba(66, 227, 255, .12); border: 1px solid var(--vc-ciano); color: var(--vc-ciano); box-shadow: none; text-shadow: none; }
+  .vc-bt-reservar { background: linear-gradient(90deg, #f0287a, #ff6b35); box-shadow: 0 4px 16px rgba(255, 61, 139, .35); }
+  .vc-bt-ver { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .2); }
+  /* celular deitado: pouca altura, o cartão encolhe */
+  body.touch #jg-vez-card { width: min(560px, 92vw); padding: 10px 14px 12px; bottom: max(4%, env(safe-area-inset-bottom)); }
+  body.touch .vc-topo { display: none; }
+  body.touch .vc-meio { margin-top: 0; gap: 10px; }
+  body.touch .vc-avatar { width: 38px; height: 38px; font-size: 18px; }
+  body.touch .vc-quem b { font-size: 18px; }
+  body.touch .vc-quem span { font-size: 13px; }
+  body.touch .vc-tempo strong { font-size: 22px; }
+  body.touch .vc-dica { display: none; }
+  body.touch .vc-fila { margin-top: 8px; padding: 5px 10px; font-size: 13px; }
+  body.touch .vc-bts { margin-top: 8px; gap: 6px; }
+  body.touch .vc-bt { height: 36px; padding: 0 12px; font-size: 13px; }
+  @media (max-height: 520px) { #jg-vez-card { padding: 10px 14px 12px; } #jg-vez-card .vc-topo, #jg-vez-card .vc-dica { display: none; } #jg-vez-card .vc-meio { margin-top: 0; } }
 </style>
 </head>
 <body>
@@ -212,6 +266,22 @@
     </div>
   </div></div>
   <button type="button" id="jg-jogar" hidden>▶ Modo jogo</button>
+  <!-- a vez é de outra pessoa: quem joga, quanto falta e o que dá para fazer (jogar.js mostrarCardVez) -->
+  <div id="jg-vez-card" hidden role="status">
+    <div class="vc-topo"><span class="vc-ao-vivo">Ao vivo</span><span class="vc-maq" id="vc-maq"></span></div>
+    <div class="vc-meio">
+      <span class="vc-avatar" id="vc-avatar" aria-hidden="true"></span>
+      <div class="vc-quem"><b id="vc-nome"></b><span id="vc-acao"></span></div>
+      <div class="vc-tempo"><small id="vc-tempo-rot"></small><strong id="vc-tempo"></strong></div>
+    </div>
+    <p class="vc-fila" id="vc-fila" hidden></p>
+    <p class="vc-dica" id="vc-dica">Entre na fila ou reserve um próximo horário.</p>
+    <div class="vc-bts">
+      <button type="button" class="vc-bt vc-bt-fila" id="vc-fila-bt">Entrar na fila</button>
+      <button type="button" class="vc-bt vc-bt-reservar" id="vc-reservar">Reservar próximo horário</button>
+      <button type="button" class="vc-bt vc-bt-ver" id="vc-cheia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Ver em tela cheia</button>
+    </div>
+  </div>
   <div id="jg-diag" hidden role="status"></div>
   <div class="focus-bar">
     <div class="jg-esq">
@@ -231,11 +301,11 @@
       </span>
       <button type="button" class="secondary small" id="jg-mic" aria-pressed="false" aria-label="Microfone desligado" title="Microfone desligado"></button>
       <span class="jg-sep" aria-hidden="true"></span>
-      <button type="button" class="secondary small" id="lan-fila" hidden title="Esperar a vez: quando a máquina ficar livre, você é chamado e tem 2 min para começar">Entrar na fila</button>
       <button type="button" class="secondary small" id="lan-reservar" hidden>Alugar PC ou PS5</button>
       <a class="secondary small whats-btn" href="https://wa.me/5562998609537?text=Gostaria%20de%20alugar." target="_blank" rel="noopener" title="Falar no WhatsApp para alugar"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.91A9.85 9.85 0 0 0 12.04 2Zm0 18.15h-.01a8.2 8.2 0 0 1-4.19-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.22 8.22 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24 2.2 0 4.27.86 5.83 2.42a8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.24 8.23Zm4.52-6.16c-.25-.12-1.47-.72-1.7-.8-.23-.09-.39-.13-.56.12-.16.25-.64.8-.78.97-.15.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.13-.15.17-.25.25-.42.08-.17.04-.31-.02-.43-.06-.13-.56-1.34-.76-1.84-.2-.48-.41-.42-.56-.42h-.48c-.17 0-.43.06-.66.31-.22.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.59.19 1.13.16 1.56.1.47-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.15-1.18-.06-.1-.23-.16-.48-.29Z"/></svg>WhatsApp</a>
       <span class="jg-sep" aria-hidden="true"></span>
       <button type="button" class="secondary small" id="focus-ctrl" hidden>Controlar</button>
+      <button type="button" class="secondary small" id="lan-fila" hidden title="Esperar a vez: quando a máquina ficar livre, você é chamado e tem 2 min para começar">Entrar na fila</button>
       <button type="button" class="secondary small" id="focus-jogo" hidden>Modo jogo</button>
       <button type="button" class="secondary small" id="jg-controle" hidden title="Abre a janela do navegador para escolher o DualSense ligado neste PC (USB ou Bluetooth)">🎮 Conectar controle</button>
       <span class="jogo-op-wrap" id="focus-jogo-op-wrap" hidden>

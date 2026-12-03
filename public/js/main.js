@@ -6478,12 +6478,12 @@ function mostrarVezLan() {
     el.classList.toggle('acabando', !!v.acabando);
     if (v.minha && !v.teste) {
       const fim = state.lan[m].fim;
-      for (const lim of [300, 60]) {
-        const k = `${m}|${fim}|${lim}`;
-        if (v.s <= lim && v.s > 0 && !avisouFimLan.has(k)) {
-          avisouFimLan.add(k);
-          toast(`Falta${lim === 60 ? '' : 'm'} ${lim / 60} min do seu horário no ${MAQUINAS_LAN[m]}. Para continuar, toque em "Alugar PC ou PS5".`, 'warn', 8000);
-        }
+      // 10, 5 e 1 min antes do fim: aviso e a voz da lan house (public/audio/lan), só o menor que já chegou
+      const lim = [60, 300, 600].find((x) => v.s > 0 && v.s <= x);
+      if (lim && !avisouFimLan.has(`${m}|${fim}|${lim}`)) {
+        for (const x of [60, 300, 600]) if (x >= lim) avisouFimLan.add(`${m}|${fim}|${x}`);
+        toast(`Falta${lim === 60 ? '' : 'm'} ${lim / 60} min do seu horário no ${MAQUINAS_LAN[m]}. Para continuar, toque em "Alugar PC ou PS5".`, 'warn', 8000);
+        new Audio(`/audio/lan/faltam-${lim / 60}.mp3`).play().catch(() => {});
       }
     }
   }

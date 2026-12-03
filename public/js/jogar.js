@@ -910,7 +910,8 @@ function atualizarBarra() {
   if (jb.hidden) $('#jogo-op-pop').hidden = true;
   $('#focus-engasgo').hidden = !emJogo;
   const grande = $('#jg-jogar');
-  grande.hidden = jb.hidden || st.controlando || (ver && cheia);
+  grande.hidden = jb.hidden || st.controlando || ver; // a vez de outra pessoa: o cartão da vez no lugar dele
+  mostrarCardVez(!jb.hidden && !st.controlando && ver && !cheia);
   grande.textContent = ver ? `▶ Ver em tela cheia · vez de ${vezDeQuem()}`
     : voltaAoJogo() ? '▶ Voltar ao jogo' : `▶ Modo jogo · ${a ? a.sh.titulo || NOME_MAQ[maquinaDaTela(a.sh)] : ''}`;
   atualizarBotaoTouchpad();
@@ -987,6 +988,12 @@ let maqTesteLan = null; // a máquina em que eu testei
 let pediuAluguelEm = 0;
 let tirandoDoJogo = false;
 const avisouFim = new Set();
+// a voz do aviso de fim (ElevenLabs, public/audio/lan): faltam-10, faltam-5 e faltam-1
+function vozFaltam(s) {
+  const a = new Audio(`/audio/lan/faltam-${s / 60}.mp3`);
+  a.volume = 0.9;
+  a.play().catch(() => {});
+}
 let lanEraAberta = new Set(); // as minhas que eram "até alguém novo" (o fim delas avisa pelo 'lan-novo')
 const idsDaVez = (m) => st.lan?.[m]?.ids || [];
 const lanLivre = (m) => !st.lan?.[m]?.conta;
@@ -1111,8 +1118,70 @@ function textoVez0(m) {
   }
   return { texto: `${minha ? 'Sua vez' : `Vez de ${v.conta}`} no ${NOME_MAQ[m]} · faltam ${f.texto}`, minha, acabando: f.s <= 300, s: f.s };
 }
+// O cartão da vez de outra pessoa (pedido de 2026-12-03): "Fulano está jogando · faltam x", a fila e os
+// botões Entrar na fila, Reservar próximo horário e Ver em tela cheia, grandes no meio da imagem
+function mostrarCardVez(ligar) {
+  const card = $('#jg-vez-card');
+  if (ligar === undefined) ligar = card.dataset.ligado === '1'; // o relógio de 1 s: mantém o que a barra decidiu
+  card.dataset.ligado = ligar ? '1' : '';
+  const sh = st.alvo?.sh;
+  const m = ligar && st.lan && sh ? maquinaDaTela(sh) : null;
+  card.hidden = !m;
+  if (!m) return;
+  const v = st.lan[m];
+  const f = filaDe(m);
+  let quem;
+  let acao;
+  let rot = 'Faltam';
+  let tempo = '';
+  if (v?.conta) {
+    quem = v.conta;
+    acao = `está jogando no ${NOME_MAQ[m]}`;
+    if (v.aberta) { rot = 'Joga'; tempo = 'até alguém novo chegar'; }
+    else if (v.preparando && v.inicio && falta(v.inicio).s > 0) { acao = `vai jogar no ${NOME_MAQ[m]}`; rot = 'Começa em'; tempo = falta(v.inicio).texto; }
+    else tempo = falta(v.fim).texto;
+  } else if (v?.teste) {
+    quem = v.teste.conta;
+    acao = `está no teste grátis do ${NOME_MAQ[m]}`;
+    tempo = falta(v.teste.fim).texto;
+  } else {
+    quem = f?.chamada?.conta || f?.lista?.[0]?.conta || 'Outra pessoa';
+    acao = `é o 1º da fila do ${NOME_MAQ[m]}`;
+    if (f?.chamada?.ate) { rot = 'Tem para começar'; tempo = falta(f.chamada.ate).texto; }
+  }
+  $('#vc-maq').textContent = NOME_MAQ[m];
+  $('#vc-avatar').textContent = (quem.trim()[0] || '?').toUpperCase();
+  $('#vc-nome').textContent = quem;
+  $('#vc-acao').textContent = acao;
+  $('#vc-tempo-rot').textContent = tempo ? rot : '';
+  $('#vc-tempo').textContent = tempo;
+  $('.vc-tempo').classList.toggle('longo', tempo.length > 9);
+  const pos = minhaPosFila(m);
+  const n = f?.lista?.length || 0;
+  const fila = $('#vc-fila');
+  fila.hidden = pos < 0 && !n;
+  fila.textContent = pos === 0 ? 'Você é o próximo da fila: quando a vez acabar, você é chamado e tem 2 min para começar.'
+    : pos > 0 ? `Você é o ${pos + 1}º da fila.` : n === 1 ? '1 pessoa na fila.' : `${n} pessoas na fila.`;
+  $('#vc-dica').hidden = pos >= 0;
+  const bt = $('#vc-fila-bt');
+  bt.hidden = !conta;
+  bt.dataset.maquina = m;
+  bt.dataset.naFila = pos >= 0 ? '1' : '';
+  bt.classList.toggle('na-fila', pos >= 0);
+  bt.textContent = pos >= 0 ? 'Sair da fila' : 'Entrar na fila';
+}
+$('#vc-fila-bt').addEventListener('click', (e) => mexerNaFila(e.currentTarget));
+$('#vc-reservar').addEventListener('click', () => {
+  const sh = st.alvo?.sh;
+  abrirAluguel(sh ? { maquina: maquinaDaTela(sh) } : null);
+});
+$('#vc-cheia').addEventListener('click', (e) => {
+  e.currentTarget.blur();
+  alternarJogo();
+});
 function mostrarVezLan() {
   mostrarBotaoFila();
+  mostrarCardVez();
   for (const m of Object.keys(NOME_MAQ)) {
     const el = $(`#lan-vez-${m}`);
     el.hidden = !st.lan;
@@ -1121,11 +1190,13 @@ function mostrarVezLan() {
     el.textContent = v.texto;
     for (const c of ['minha', 'livre', 'acabando']) el.classList.toggle(c, !!v[c]);
     if (!v.minha || v.teste) continue;
-    for (const lim of [300, 60]) {
-      const k = `${m}|${st.lan[m].fim}|${lim}`;
-      if (v.s > lim || v.s <= 0 || avisouFim.has(k)) continue;
-      avisouFim.add(k);
+    // 10, 5 e 1 min antes do fim: aviso escrito e a voz da lan house (só o menor que já chegou:
+    // quem entra com 3 min ouve "cinco minutos", não os dois)
+    const lim = [60, 300, 600].find((x) => v.s > 0 && v.s <= x);
+    if (lim && !avisouFim.has(`${m}|${st.lan[m].fim}|${lim}`)) {
+      for (const x of [60, 300, 600]) if (x >= lim) avisouFim.add(`${m}|${st.lan[m].fim}|${x}`);
       toast(`Falta${lim === 60 ? '' : 'm'} ${lim / 60} min do seu horário no ${NOME_MAQ[m]}. Para continuar, alugue mais.`, 'warn', 8000);
+      vozFaltam(lim);
     }
   }
   // por cima da imagem só jogando em tela cheia (fora dela a barra já mostra)
@@ -1199,10 +1270,11 @@ function mostrarBotaoFila() {
   if (!mostra) return;
   bt.dataset.maquina = m;
   bt.dataset.naFila = naFila ? '1' : '';
+  bt.classList.toggle('na-fila', naFila);
   bt.textContent = naFila ? `Sair da fila (${minhaPosFila(m) + 1}º)` : `Entrar na fila do ${NOME_MAQ[m]}`;
 }
-$('#lan-fila').addEventListener('click', () => {
-  const bt = $('#lan-fila');
+$('#lan-fila').addEventListener('click', (e) => mexerNaFila(e.currentTarget));
+function mexerNaFila(bt) {
   const m = bt.dataset.maquina;
   if (!m || !socket) return;
   const entrar = !bt.dataset.naFila;
@@ -1214,7 +1286,7 @@ $('#lan-fila').addEventListener('click', () => {
     else toast(`Você saiu da fila do ${NOME_MAQ[m]}.`, 'info', 5000);
     diagJogo.marcar(entrar ? 'lan: entrou na fila' : 'lan: saiu da fila', { maquina: m, posicao: r.posicao });
   });
-});
+}
 // o comando que não pode sair: o teste grátis acabou e a máquina continua livre
 function barrado(key) {
   if (!st.lan) return false;

@@ -311,7 +311,7 @@ function aplicarLan(e) {
   atualizar();
 }
 
-// Jogando, a barra de cima some: o fim do horário avisa por cima da imagem (5 min e 1 min antes; no teste grátis,
+// Jogando, a barra de cima some: o fim do horário avisa por cima da imagem (10, 5 e 1 min antes, com voz; no teste grátis,
 // 30 s antes) e a contagem fica no canto nos últimos 5 minutos
 const avisouFim = new Set();
 function vigiarTempo() {
@@ -321,14 +321,16 @@ function vigiarTempo() {
   const fim = m ? (paga ? st.lan[m].fim : st.lan.teste?.[st.selfId]) : null;
   const s = fim ? Math.round((fim - Date.now() - st.lanDif) / 1000) : 0;
   el.hidden = !(fim && s > 0 && s <= 300);
-  if (el.hidden) return;
-  el.textContent = `${paga ? `Seu horário no ${NOME_MAQ[m]}` : 'Teste grátis'} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  const limite = (paga ? [60, 300] : [30]).find((x) => s <= x);
-  const chave = `${m}|${fim}|${limite}`;
-  if (!limite || avisouFim.has(chave)) return;
-  avisouFim.add(chave);
-  aviso(paga ? `Falta${limite === 60 ? ' 1 minuto' : 'm 5 minutos'} do seu horário no ${NOME_MAQ[m]}. Para continuar, alugue mais pelo celular.`
+  if (!el.hidden) el.textContent = `${paga ? `Seu horário no ${NOME_MAQ[m]}` : 'Teste grátis'} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if (!fim || s <= 0) return;
+  // pago: 10, 5 e 1 min, com a voz da lan house (public/audio/lan); só o menor que já chegou
+  const lims = paga ? [60, 300, 600] : [30];
+  const limite = lims.find((x) => s <= x);
+  if (!limite || avisouFim.has(`${m}|${fim}|${limite}`)) return;
+  for (const x of lims) if (x >= limite) avisouFim.add(`${m}|${fim}|${x}`);
+  aviso(paga ? `Falta${limite === 60 ? ' 1 minuto' : `m ${limite / 60} minutos`} do seu horário no ${NOME_MAQ[m]}. Para continuar, alugue mais pelo celular.`
     : 'Faltam 30 segundos do teste grátis. Para continuar, alugue pelo celular.', 'alerta', 8000);
+  if (paga) new Audio(`/audio/lan/faltam-${limite / 60}.mp3`).play().catch(() => {});
 }
 
 function atualizarTempo() {
