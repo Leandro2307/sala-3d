@@ -62,6 +62,10 @@ const JOGO_PS5 = 'GTA 6'; // o PS5 da casa é o do GTA 6 (pedido de 2026-12-01):
 const BANCO = 'banco';
 const BANCO_DESMARCA_MS = 2 * HORA;
 const BANCO_MAX_COMPRA = 100;
+// O funil do /jogar (banco.marcarFunil, painel do dono): abriu a página, entrou com o nome, a imagem chegou, o teste
+// grátis começou e acabou, abriu o aluguel, abriu o pagamento e pagou
+const ETAPAS_FUNIL = ['abriu', 'entrou', 'imagem', 'teste', 'fim-teste', 'aluguel', 'pagamento', 'pagou'];
+const FUNIL_POR_MIN = 30;
 
 // o nome é o da pessoa (com acento e espaço); a conta é ele em minúsculas, então "Ana" e "ana" são a mesma
 const limparNome = (n) => String(n ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -79,6 +83,10 @@ const horaDe = (ms) => new Date(ms + FUSO * HORA).getUTCHours();
 // jogosDaSala(sala): o catálogo do PC da casa ([{ id, nome, steam, icone }], ver 'hub-jogos' no server.js)
 module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTentar, bloqueado, configDaSala, jogosDaSala, aoMudar, filaBloqueia }) {
   const CHAVE = process.env.STRIPE_KEY || '';
+  // A chave publicável (pk_live_…): com ela, o pagamento abre dentro da própria página (Checkout embutido da Stripe)
+  // em vez de numa aba nova. Pedido de 2026-12-03: de 19 pessoas que abriram o pagamento pelo /jogar, só 3 pagaram; a
+  // aba nova (no celular, muitas vezes dentro do navegador do Instagram) tirava a pessoa do jogo.
+  const PUBLICA = /^pk_(live|test)_[A-Za-z0-9]{10,200}$/.test(process.env.STRIPE_PUBLICA || '') ? process.env.STRIPE_PUBLICA : '';
   const PRODUTO = process.env.STRIPE_PRODUTO || PRODUTO_PADRAO;
   const PRODUTO_AGORA = process.env.STRIPE_PRODUTO_AGORA || PRODUTO_AGORA_PADRAO;
   const SEGREDO = process.env.LAN_SEGREDO || process.env.PASSE_SECRET
@@ -91,6 +99,16 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   const linksPacote = new Map(); // sessão da Stripe -> url do pagamento do pacote (só na memória: some ao reiniciar)
   // banco de horas: id -> { id, sala, conta, delta, motivo, status ('ok' | 'pendente' | 'cancelada'), sessao, criada }
   const movs = new Map();
+  const funilPorIp = new Map(); // ip -> { minuto, n } (POST /lan/funil)
+
+  // quantas contas jogaram hoje (Brasília) nesta sala: o teste grátis ou uma vez paga que já começou
+  function jogaramHoje(sala, agora = Date.now()) {
+    const hoje = diaDe(agora);
+    const contas = new Set();
+    for (const [k, t] of testes) if (k.startsWith(`${sala}|c:`) && diaDe(t.fim) === hoje) contas.add(t.conta);
+    for (const r of reservas.values()) if (r.sala === sala && r.status === 'paga' && diaDe(r.inicio) === hoje && r.inicio <= agora) contas.add(r.conta);
+    return contas.size;
+  }
 
   // ---------------------------------------------------------- Stripe (sem SDK: só fetch)
   async function stripe(metodo, caminho, corpo) {
@@ -348,9 +366,11 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   async function pixAberto(sessao, agora = Date.now()) {
     const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(sessao)}?expand[]=payment_intent`);
     const pi = s.payment_intent;
-    if (s.status !== 'open' || !s.url || !pi || typeof pi !== 'object' || pi.status !== 'requires_action') return null;
+    // o embutido não tem url: volta com o client_secret, para montar o mesmo checkout (o mesmo QR) de novo
+    const segredo = s.ui_mode === 'embedded' ? s.client_secret || null : null;
+    if (s.status !== 'open' || (!s.url && !segredo) || !pi || typeof pi !== 'object' || pi.status !== 'requires_action') return null;
     const ate = (pi.next_action?.pix_display_qr_code?.expires_at || 0) * 1000;
-    return ate > agora ? { url: s.url, ate } : null;
+    return ate > agora ? { url: s.url || null, clientSecret: segredo, ate } : null;
   }
 
   // "Jogar agora" pago: as n horas contam do minuto seguinte ao pagamento, até o fim da última hora segurada
@@ -584,6 +604,50 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       res.json({ ok: true, numero: n });
     });
 
+    // A vitrine da entrada do /jogar (pedido de 2026-12-03): o que a pessoa que chega do anúncio precisa saber antes
+    // de digitar o nome — o teste grátis, o preço, se o PS5 está livre e quantos jogaram hoje. Sem login: não diz quem
+    // está jogando, só até quando.
+    app.get('/lan/vitrine', async (req, res) => {
+      const sala = idDaSala(req.query?.sala);
+      let cfg = null;
+      try { cfg = (await configDaSala(sala))?.lanhouse; } catch { /* sem config: como desligada */ }
+      if (!cfg?.ligada) return res.json({ ok: true, ligada: false });
+      const agora = Date.now();
+      let pAgora = null;
+      try { pAgora = CHAVE ? await lerPreco(PRODUTO_AGORA) : null; } catch { /* sem preço: a entrada não mostra */ }
+      const maquinas = {};
+      for (const m of Object.keys(MAQUINAS)) {
+        const j = jogadorAgora(sala, m, agora);
+        maquinas[m] = j ? { ocupada: true, ate: j.aberta ? null : j.fim } : { ocupada: false };
+      }
+      res.json({
+        ok: true, ligada: true, agora,
+        testeMin: Number.isInteger(cfg.testeMin) ? cfg.testeMin : 2,
+        precoAgora: pAgora ? { valor: pAgora.valor, moeda: pAgora.moeda } : null,
+        promo: pAgora && PROMO_CENTAVOS < pAgora.valor ? PROMO_CENTAVOS : null,
+        jogaramHoje: jogaramHoje(sala, agora),
+        maquinas, jogoPs5: JOGO_PS5,
+      });
+    });
+
+    // O funil do /jogar: cada etapa uma vez por aparelho e por dia (banco.marcarFunil). marca: o número sorteado do
+    // navegador (marca-aparelho.js). No máximo FUNIL_POR_MIN por IP a cada minuto.
+    app.post('/lan/funil', json, (req, res) => {
+      const b = req.body || {};
+      const etapa = String(b.etapa ?? '');
+      const marca = String(b.marca ?? '');
+      if (!ETAPAS_FUNIL.includes(etapa) || !/^[a-z0-9]{8,40}$/.test(marca) || !banco.marcarFunil) return res.json({ ok: false });
+      const ip = ipDe(req);
+      const minuto = Math.floor(Date.now() / 60_000);
+      const c = funilPorIp.get(ip);
+      if (c?.minuto === minuto && c.n >= FUNIL_POR_MIN) return res.json({ ok: false });
+      funilPorIp.set(ip, { minuto, n: c?.minuto === minuto ? c.n + 1 : 1 });
+      if (funilPorIp.size > 5000) funilPorIp.clear();
+      banco.marcarFunil({ dia: diaDe(Date.now()), marca, etapa, conta: contaDoToken(b.token) })
+        .catch((err) => console.warn('[lan] funil', err.code || err.message));
+      res.json({ ok: true });
+    });
+
     // os horários de um dia: livre, ocupado, meu (pago), esperando (meu, no checkout) ou passado
     app.post('/lan/horarios', json, async (req, res) => {
       const b = req.body || {};
@@ -620,7 +684,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const pedirWhats = !!conta && testes.has(`${sala}|c:${conta}`) && !(await jaPagou(conta, agora));
       // banco de horas: o saldo da conta nesta sala (só para mostrar: usar confere o login de verdade)
       const bancoHoras = conta ? { saldo: saldoHoras(sala, conta), desmarcaH: BANCO_DESMARCA_MS / HORA, maxCompra: BANCO_MAX_COMPRA } : { saldo: 0, desmarcaH: BANCO_DESMARCA_MS / HORA, maxCompra: BANCO_MAX_COMPRA };
-      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, bancoHoras, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pacote: { desconto: PACOTE_DESCONTO, maxDias: PACOTE_MAX_DIAS, maxHorasDia: PACOTE_MAX_HORAS_DIA, minHoras: PACOTE_MIN_HORAS, abre: cfg.abre, fecha: cfg.fecha }, pagar: !!CHAVE, agora: jogadorAgora(sala, maquina) });
+      res.json({ ok: true, ligada: true, sala, maquina, maquinas: MAQUINAS, dia, hoje, ultimo, horas, maxHoras: MAX_HORAS, jogarAgora, pedirWhats, bancoHoras, horaSugerida: sugerida, preco: p && { valor: p.valor, moeda: p.moeda, nome: p.nome }, pacote: { desconto: PACOTE_DESCONTO, maxDias: PACOTE_MAX_DIAS, maxHorasDia: PACOTE_MAX_HORAS_DIA, minHoras: PACOTE_MIN_HORAS, abre: cfg.abre, fecha: cfg.fecha }, pagar: !!CHAVE, publica: PUBLICA || null, agora: jogadorAgora(sala, maquina) });
     });
 
     // os jogos do PC da casa, para escolher ao alugar o PC
@@ -826,7 +890,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         if (pix) {
           const daSessao = [...reservas.values()].filter((r) => r.sessao === sessao && r.status === 'pendente');
           const mesmas = daSessao.length === inicios.length && daSessao.every((r) => inicios.includes(r.inicio) && (r.agoraHoras || 0) === nAgora);
-          if (mesmas) return res.json({ ok: true, url: pix.url, pixAberto: true });
+          if (mesmas) return res.json({ ok: true, url: pix.url, ...(pix.clientSecret ? { clientSecret: pix.clientSecret, publica: PUBLICA } : {}), pixAberto: true });
           const min = Math.max(1, Math.ceil((pix.ate - Date.now()) / 60_000));
           return res.json({ ok: false, erro: `Você já gerou um Pix para esse horário. Pague por ele no app do banco ou espere ele vencer (uns ${min} min) para escolher outras horas.` });
         }
@@ -862,7 +926,9 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       try {
         const p = await lerPreco(plano ? PRODUTO_AGORA : PRODUTO);
         const origem = origemDe(req);
-        const volta = `${origem}/lan?sala=${encodeURIComponent(sala)}`;
+        // embutido: o pagamento abre dentro da página (lan.html mostrarCheckout); a volta fica na mesma janela
+        const embutido = !!PUBLICA && b.embutido === true;
+        const volta = `${origem}/lan?sala=${encodeURIComponent(sala)}${embutido && b.embed === true ? '&embed=1' : ''}`;
         const hm = (ms) => new Date(ms + FUSO * HORA).toISOString().slice(11, 16);
         const quando = plano ? `${diaDe(plano.inicio).split('-').reverse().slice(0, 2).join('/')} ${hm(plano.inicio)}–${hm(plano.fim)} (agora)`
           : inicios.sort((a, c) => a - c).map((i) => `${diaDe(i).split('-').reverse().slice(0, 2).join('/')} ${horaDe(i)}h`).join(', ');
@@ -881,8 +947,9 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         const s = await stripe('POST', 'checkout/sessions', {
           mode: 'payment',
           ...itens,
-          success_url: `${volta}&pago={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${volta}&cancelado=1`,
+          ...(embutido
+            ? { ui_mode: 'embedded', return_url: `${volta}&pago={CHECKOUT_SESSION_ID}` }
+            : { success_url: `${volta}&pago={CHECKOUT_SESSION_ID}`, cancel_url: `${volta}&cancelado=1` }),
           expires_at: String(Math.floor((agora + ESPERA_CHECKOUT) / 1000)),
           'payment_method_options[pix][expires_after_seconds]': String(PIX_MS / 1000),
           client_reference_id: conta,
@@ -890,6 +957,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
           'metadata[maquina]': MAQUINAS[maquina],
           'metadata[conta]': conta,
           'metadata[horarios]': quando.slice(0, 450),
+          ...(embutido ? { 'metadata[embutido]': 'sim' } : {}),
           ...(maquina === 'ps5' ? { 'metadata[dublagem]': dublagem === 0 ? 'não' : 'sim' } : {}),
           ...(jogo ? { 'metadata[jogo]': jogo.nome } : {}),
           'payment_intent_data[description]': `${MAQUINAS[maquina]}${jogo ? ` (${jogo.nome})` : ''} — sala ${sala} — ${conta} — ${quando}`.slice(0, 900),
@@ -900,7 +968,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
           await guardar(r);
         }
         aoMudar?.(sala);
-        res.json({ ok: true, url: s.url });
+        res.json(embutido ? { ok: true, clientSecret: s.client_secret, publica: PUBLICA } : { ok: true, url: s.url });
       } catch (err) {
         for (const r of lista) reservas.delete(r.id);
         console.warn('[lan] checkout', err.message);
@@ -1149,6 +1217,8 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       } catch { return null; }
     };
     const whatsapp = banco.listarWhatsapp ? await banco.listarWhatsapp().catch(() => []) : [];
+    const funil = await resumoFunil(agora);
+    const recuperar = await paraRecuperar(sala, agora, whatsapp);
     // banco de horas: quem tem saldo (o maior primeiro) e os últimos movimentos da sala
     const doBanco = [...movs.values()].filter((m) => m.sala === sala);
     const saldos = [...new Set(doBanco.map((m) => m.conta))]
@@ -1157,7 +1227,47 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       .sort((a, b) => b.horas - a.horas || a.conta.localeCompare(b.conta));
     const movimentos = doBanco.filter((m) => m.status === 'ok').sort((a, b) => b.criada - a.criada).slice(0, 15)
       .map((m) => ({ conta: m.conta, delta: m.delta, motivo: m.motivo, quando: m.criada }));
-    return { bancoHoras: { saldos, movimentos, desmarcaH: BANCO_DESMARCA_MS / HORA }, agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+    return { bancoHoras: { saldos, movimentos, desmarcaH: BANCO_DESMARCA_MS / HORA }, agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, funil, recuperar, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+  }
+
+  // O funil para o dono: aparelhos distintos em cada etapa hoje e nos últimos 7 dias ({ etapas, hoje: {etapa: n},
+  // semana: {etapa: n} }). Lido do banco no máximo a cada minuto (o painel é montado a cada mudança da sala).
+  let funilCache = null;
+  async function resumoFunil(agora = Date.now()) {
+    if (!banco.lerFunil) return null;
+    if (funilCache && funilCache.ate > agora) return funilCache.dados;
+    const hoje = diaDe(agora);
+    let linhas = [];
+    try { linhas = await banco.lerFunil(diaDe(agora - 6 * 86400_000)); } catch (err) {
+      console.warn('[lan] lendo o funil', err.code || err.message);
+      return funilCache?.dados || null;
+    }
+    const conta = (filtro) => Object.fromEntries(ETAPAS_FUNIL.map((e) => [e, new Set(linhas.filter((l) => l.etapa === e && filtro(l)).map((l) => l.marca)).size]));
+    const dados = { etapas: ETAPAS_FUNIL, hoje: conta((l) => l.dia === hoje), semana: conta(() => true) };
+    funilCache = { ate: agora + 60_000, dados };
+    return dados;
+  }
+
+  // Quem abriu o pagamento nos últimos 3 dias e nunca pagou: para o dono chamar no WhatsApp (o número, se a pessoa
+  // deixou). O mais recente primeiro, no máximo 15.
+  async function paraRecuperar(sala, agora, whatsapp = []) {
+    const porConta = new Map();
+    for (const r of reservas.values()) {
+      if (r.sala !== sala || !r.sessao?.startsWith('cs_') || r.pacote || !(r.criada > agora - 3 * 86400_000)) continue;
+      const v = porConta.get(r.conta) || { conta: r.conta, quando: 0, maquina: maquinaDe(r.maquina), pagou: false, esperando: false };
+      if (r.status === 'paga' || r.status === 'usada') v.pagou = true;
+      if (r.status === 'pendente' && r.expira > agora) v.esperando = true;
+      if (r.criada > v.quando) Object.assign(v, { quando: r.criada, maquina: maquinaDe(r.maquina) });
+      porConta.set(r.conta, v);
+    }
+    const nums = new Map(whatsapp.map((w) => [w.conta, w.numero]));
+    const lista = [];
+    for (const v of [...porConta.values()].sort((a, b) => b.quando - a.quando)) {
+      if (v.pagou || v.esperando || lista.length >= 15) continue;
+      if (await jaPagou(v.conta, agora)) continue;
+      lista.push({ conta: v.conta, quando: v.quando, maquina: v.maquina, numero: nums.get(v.conta) || null });
+    }
+    return lista;
   }
 
   // o dono desfaz um tempo liberado que ainda não começou (a pessoa não entrou)

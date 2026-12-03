@@ -5162,6 +5162,10 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .lanadm-explica { margin: 0; padding: 10px 12px; border-radius: 12px; background: rgba(110, 231, 200, 0.07); color: #bdf5e6; font-size: 13px; line-height: 1.45; }
 .lanadm-form .primary.block { height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; }
 .lanadm-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+/* o funil do /jogar (lan-admin.js htmlFunil): hoje e 7 dias lado a lado */
+.lanadm-funil { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lanadm-funil > div { display: grid; gap: 6px; align-content: start; }
+.lanadm-funil li b small { margin-left: 4px; color: var(--muted); font-weight: 600; }
 .lanadm-tag { flex: none; padding: 2px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.08); font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; }
 .lanadm-tag.ps5 { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
 .lanadm-tag.pc { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }

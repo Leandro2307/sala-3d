@@ -181,6 +181,49 @@
   #entrada .primary { height: 46px; border-radius: 999px; background: linear-gradient(90deg, #f0287a, #ff6b35); color: #fff; font-weight: 800;
     text-shadow: 0 1px 2px rgba(80, 0, 30, .45); box-shadow: 0 6px 22px rgba(255, 61, 139, .35); }
   #entrada .primary:hover { filter: brightness(1.07); background: linear-gradient(90deg, #f0287a, #ff6b35); }
+  /* a entrada que vende (2026-12-03): a capa do GTA VI ao fundo, o que é à esquerda e o nome à direita */
+  #entrada { overflow: auto; grid-template-columns: minmax(0, 1fr); }
+  #entrada-capa { position: absolute; inset: 0; background: url(/img/cinema-gta/poster.jpg) center / cover no-repeat; }
+  #entrada-capa::after { content: ''; position: absolute; inset: 0;
+    background: radial-gradient(90% 80% at 50% 50%, rgba(12, 6, 24, .35), rgba(12, 6, 24, .72)), linear-gradient(180deg, rgba(12, 6, 24, .05), rgba(12, 6, 24, .6)); }
+  #entrada form { width: min(860px, 100%); grid-template-columns: 1.15fr 1fr; gap: 26px; padding: 28px; margin: auto;
+    background: linear-gradient(180deg, rgba(18, 10, 34, .9), rgba(29, 15, 53, .86)); backdrop-filter: blur(6px); }
+  .en-vitrine, .en-campos { display: grid; gap: 12px; align-content: center; min-width: 0; }
+  #entrada .en-vitrine h1 { width: auto; font-size: 30px; line-height: 1.12; letter-spacing: -.3px; }
+  .en-selo { display: inline-flex; align-items: center; gap: 7px; width: fit-content; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 800;
+    letter-spacing: .3px; text-transform: uppercase; color: #ffd6e7; background: rgba(255, 61, 139, .16); border: 1px solid rgba(255, 61, 139, .4); }
+  .en-ponto { width: 8px; height: 8px; border-radius: 50%; background: #ff3d8b; box-shadow: 0 0 0 0 rgba(255, 61, 139, .7); animation: en-pulsa 1.6s infinite; }
+  @keyframes en-pulsa { 70% { box-shadow: 0 0 0 8px rgba(255, 61, 139, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 61, 139, 0); } }
+  .en-pontos { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; color: #f1e8fa; }
+  .en-pontos li { position: relative; padding-left: 26px; line-height: 1.35; }
+  .en-pontos li::before { content: '✓'; position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 11px; font-weight: 900; color: #120a22; background: linear-gradient(135deg, #42e3ff, #ff3d8b); }
+  .en-pontos b { color: #fff; }
+  #entrada .en-status { font-size: 13.5px; font-weight: 700; color: #e9ddf3; }
+  #entrada .en-status.livre { color: #6ee7a8; }
+  #entrada .en-status.ocupado { color: #ffc27a; }
+  .en-aovivo { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .15); background: #05070d; }
+  .en-aovivo[hidden] { display: none; }
+  #entrada .en-aovivo #entrada-fundo { position: absolute; inset: 0; background: transparent; }
+  .en-aovivo span { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; color: #fff; background: rgba(240, 40, 122, .85); }
+  #entrada label small { font-weight: 500; opacity: .8; }
+  /* estreito (celular em pé): uma coluna, a vitrine mais curta */
+  @media (max-width: 699px) {
+    #entrada form { grid-template-columns: 1fr; gap: 16px; padding: 22px; }
+    #entrada .en-vitrine h1 { font-size: 23px; }
+    .en-aovivo { display: none; }
+  }
+  /* celular deitado: pouca altura, tudo mais justo */
+  @media (max-height: 520px) {
+    #entrada { place-items: start center; padding: 10px; }
+    #entrada form { gap: 16px; padding: 16px 18px; }
+    .en-vitrine, .en-campos { gap: 8px; }
+    #entrada .en-vitrine h1 { font-size: 20px; }
+    .en-pontos { gap: 5px; font-size: 13px; }
+    .en-aovivo { display: none; }
+    #entrada input { padding: 7px 10px; }
+    #entrada .primary { height: 40px; }
+  }
   body.touch #focus .focus-bar { gap: 6px; padding: max(8px, env(safe-area-inset-top)) 10px 8px; }
   body.touch .jg-sep { display: none; }
   /* o teste da conexão em segundo plano (jogar.js mostrarDiagFundo): na entrada e por cima da imagem */
@@ -243,6 +286,13 @@
   body.touch .vc-fila { margin-top: 8px; padding: 5px 10px; font-size: 13px; }
   body.touch .vc-bts { margin-top: 8px; gap: 6px; }
   body.touch .vc-bt { height: 36px; padding: 0 12px; font-size: 13px; }
+  .vc-whats { display: flex; gap: 8px; margin-top: 10px; }
+  .vc-whats[hidden] { display: none; }
+  .vc-whats input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; font: inherit; font-size: 15px; color: #fff; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .2); background: rgba(255, 255, 255, .06); outline: none; }
+  .vc-whats input:focus { border-color: #25d366; }
+  .vc-whats button { flex: none; height: 38px; padding: 0 14px; border: 0; border-radius: 999px; font: inherit; font-size: 13.5px; font-weight: 800; color: #fff; background: #1fa855; cursor: pointer; }
+  body.touch .vc-whats { margin-top: 6px; }
+  body.touch .vc-whats input, body.touch .vc-whats button { height: 32px; font-size: 13px; }
   @media (max-height: 520px) { #jg-vez-card { padding: 10px 14px 12px; } #jg-vez-card .vc-topo, #jg-vez-card .vc-dica { display: none; } #jg-vez-card .vc-meio { margin-top: 0; } }
 </style>
 </head>
@@ -276,6 +326,11 @@
     </div>
     <p class="vc-fila" id="vc-fila" hidden></p>
     <p class="vc-dica" id="vc-dica">Entre na fila ou reserve um próximo horário.</p>
+    <!-- o WhatsApp de quem espera (jogar.js mostrarCardVez): o dono chama quando liberar -->
+    <form class="vc-whats" id="vc-whats" hidden autocomplete="on">
+      <input name="whats" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="Seu WhatsApp com DDD" aria-label="Seu WhatsApp com DDD">
+      <button type="submit">Me avise quando liberar</button>
+    </form>
     <div class="vc-bts">
       <button type="button" class="vc-bt vc-bt-fila" id="vc-fila-bt">Entrar na fila</button>
       <button type="button" class="vc-bt vc-bt-reservar" id="vc-reservar">Reservar próximo horário</button>
@@ -363,17 +418,32 @@
 </div>
 
 <div id="entrada" hidden>
-  <!-- ao fundo, a imagem do PS5 como na TV (tv.html?fundo=1; jogar.js pedirEntrada liga, a entrada fechada desliga) -->
-  <iframe id="entrada-fundo" title="" aria-hidden="true" tabindex="-1" hidden></iframe>
+  <!-- a capa do GTA VI ao fundo (pedido de 2026-12-03: com o teste da conexão rodando, o fundo ficava vazio) -->
+  <div id="entrada-capa" aria-hidden="true"></div>
   <form autocomplete="on">
-    <h1>Jogar</h1>
-    <p id="en-texto">Entre com a sua conta da sala. Primeira vez? A senha que você digitar vira a da sua conta.</p>
-    <label id="en-nome-l">Nome<input name="nome" maxlength="20" autocomplete="username" spellcheck="false"></label>
-    <label id="en-senha-l" hidden>Senha<input name="senha" type="password" maxlength="100" autocomplete="current-password"></label>
-    <label id="en-sala-l" hidden>Senha da sala principal<input name="sala" type="password" maxlength="100" autocomplete="off"></label>
-    <p class="erro" id="en-erro" role="alert" hidden></p>
-    <button type="submit" class="primary">Entrar</button>
-    <p id="en-diag" role="status" hidden></p>
+    <!-- o que é, quanto custa e se o PS5 está livre, antes do nome (jogar.js mostrarVitrine, /lan/vitrine) -->
+    <div class="en-vitrine">
+      <span class="en-selo"><span class="en-ponto"></span>PS5 de verdade, ao vivo</span>
+      <h1>Jogue <span id="en-jogo">GTA 6</span> no PS5 pelo celular ou PC</h1>
+      <ul class="en-pontos">
+        <li><b id="en-teste">Teste grátis</b> só com o seu nome, sem cadastro</li>
+        <li id="en-preco" hidden></li>
+        <li>No celular deitado, no teclado e mouse ou com controle</li>
+      </ul>
+      <p class="en-status" id="en-status" hidden></p>
+      <!-- a imagem do PS5 agora, como na TV (tv.html?fundo=1; jogar.js pedirEntrada liga, a entrada fechada e o teste da conexão desligam) -->
+      <div class="en-aovivo" id="en-aovivo" hidden><iframe id="entrada-fundo" title="" aria-hidden="true" tabindex="-1" hidden></iframe><span>Ao vivo no PS5</span></div>
+    </div>
+    <div class="en-campos">
+      <p id="en-texto">Entre com a sua conta da sala. Primeira vez? A senha que você digitar vira a da sua conta.</p>
+      <label id="en-nome-l">Seu nome<input name="nome" maxlength="20" autocomplete="username" spellcheck="false" placeholder="Como quer ser chamado"></label>
+      <label id="en-senha-l" hidden>Senha<input name="senha" type="password" maxlength="100" autocomplete="current-password"></label>
+      <label id="en-whats-l" hidden>WhatsApp <small>(opcional: te aviso quando o PS5 liberar)</small><input name="whats" type="tel" inputmode="tel" autocomplete="tel-national" maxlength="20" placeholder="62 91234-5678"></label>
+      <label id="en-sala-l" hidden>Senha da sala principal<input name="sala" type="password" maxlength="100" autocomplete="off"></label>
+      <p class="erro" id="en-erro" role="alert" hidden></p>
+      <button type="submit" class="primary" id="en-entrar">Entrar e testar grátis</button>
+      <p id="en-diag" role="status" hidden></p>
+    </div>
   </form>
 </div>
 

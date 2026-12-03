@@ -127,6 +127,17 @@ const TABELAS = [
     PRIMARY KEY (id),
     KEY (sala, conta)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: o funil do /jogar (pedido de 2026-12-03: leads do anúncio chegando e só 3 pagando). Cada aparelho conta
+  // uma vez por etapa e por dia (abriu, entrou, imagem, teste, fim-teste, aluguel, pagamento, pagou).
+  `CREATE TABLE IF NOT EXISTS sala3d_funil (
+    dia     CHAR(10)    NOT NULL,
+    marca   VARCHAR(40) NOT NULL,
+    etapa   VARCHAR(16) NOT NULL,
+    conta   VARCHAR(20) NULL,
+    quando  BIGINT      NOT NULL,
+    PRIMARY KEY (dia, marca, etapa),
+    KEY (dia, etapa)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -141,6 +152,7 @@ const testesArq = arquivo('testes.json');
 const whatsArq = arquivo('whatsapp.json');
 const igArq = arquivo('instagram.json');
 const horasArq = arquivo('horas.json');
+const funilArq = arquivo('funil.json');
 let pool = null;
 
 async function iniciar() {
@@ -453,6 +465,29 @@ async function salvarHoras(m) {
   );
 }
 
+// Funil do /jogar: marcar uma etapa (repetida no mesmo dia e aparelho não conta de novo; a conta que chegou depois
+// fica guardada) e ler as linhas desde um dia [{ dia, marca, etapa, conta, quando }]
+async function marcarFunil({ dia, marca, etapa, conta = null, quando = Date.now() }) {
+  if (!pool) {
+    const k = `${dia}|${marca}|${etapa}`;
+    const v = funilArq.mapa[k];
+    if (v && (v.conta || !conta)) return;
+    funilArq.mapa[k] = { dia, marca, etapa, conta: conta || v?.conta || null, quando: v?.quando || quando };
+    funilArq.salvar();
+    return;
+  }
+  await pool.query(
+    `INSERT INTO sala3d_funil (dia, marca, etapa, conta, quando) VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE conta = COALESCE(conta, VALUES(conta))`,
+    [dia, marca, etapa, conta, quando],
+  );
+}
+async function lerFunil(desdeDia) {
+  if (!pool) return Object.values(funilArq.mapa).filter((l) => l.dia >= desdeDia).map((l) => ({ ...l }));
+  const [linhas] = await pool.query('SELECT dia, marca, etapa, conta, quando FROM sala3d_funil WHERE dia >= ?', [desdeDia]);
+  return linhas.map((l) => ({ ...l, quando: Number(l.quando) }));
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -464,10 +499,11 @@ async function encerrar() {
   whatsArq.agora();
   igArq.agora();
   horasArq.agora();
+  funilArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, encerrar };

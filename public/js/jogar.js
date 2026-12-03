@@ -141,20 +141,87 @@ function fundoDaEntrada(ligar) {
   const url = ligar && !fundo ? '/tv?fundo=1' : 'about:blank';
   if ((f.getAttribute('src') || 'about:blank') !== url) f.src = url;
   f.hidden = !ligar;
+  $('#en-aovivo').hidden = url === 'about:blank';
 }
 function fecharEntrada() {
   $('#entrada').hidden = true;
   fundoDaEntrada(false);
+  clearInterval(vitrineTimer);
+  vitrineTimer = null;
+}
+
+// ------------------------------------------------------------------ a vitrine da entrada (pedido de 2026-12-03)
+// Quem chega do anúncio via só "Jogar / Digite o seu nome". Agora a entrada diz o jogo, o teste grátis, o preço depois
+// dele, se o PS5 está livre e quantos jogaram hoje (/lan/vitrine), a cada 30 s enquanto ela está aberta.
+let vitrineTimer = null;
+const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+async function mostrarVitrine() {
+  let v;
+  try { v = await fetch(`/lan/vitrine?sala=${encodeURIComponent(SALA)}`).then((r) => r.json()); } catch { return; }
+  if (!v?.ok || !v.ligada) return;
+  if (v.jogoPs5) $('#en-jogo').textContent = v.jogoPs5;
+  $('#en-teste').textContent = v.testeMin ? `${v.testeMin} min grátis` : 'Assista ao vivo';
+  const preco = $('#en-preco');
+  preco.hidden = !v.precoAgora;
+  if (v.precoAgora) {
+    preco.innerHTML = v.promo && v.testeMin
+      ? `Gostou? Logo depois do teste, a 1ª hora sai por <b>${reais(v.promo)}</b>`
+      : `A hora sai por <b>${reais(v.precoAgora.valor)}</b>, no Pix ou no cartão`;
+  }
+  const ps5 = v.maquinas?.ps5;
+  const status = $('#en-status');
+  const hoje = v.jogaramHoje >= 3 ? ` · ${v.jogaramHoje} pessoas jogaram hoje` : '';
+  status.hidden = !ps5;
+  if (ps5) {
+    const ate = ps5.ate ? new Date(ps5.ate).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }) : null;
+    status.textContent = ps5.ocupada
+      ? `● PS5 em uso${ate ? ` até ${ate}` : ''}: entre, assista ao vivo e pegue a fila${hoje}`
+      : `● PS5 livre agora: dá para testar já${hoje}`;
+    status.className = `en-status ${ps5.ocupada ? 'ocupado' : 'livre'}`;
+  }
+  if (!$('#en-nome-l').hidden) $('#en-entrar').textContent = v.testeMin && !ps5?.ocupada ? 'Entrar e testar grátis' : 'Entrar';
+}
+
+// ------------------------------------------------------------------ o funil (lanhouse.js /lan/funil)
+// cada passo uma vez por aparelho e por dia (o servidor ignora o repetido); aqui só não manda duas vezes por página
+const funilFeito = new Set();
+function funil(etapa) {
+  if (funilFeito.has(etapa)) return;
+  funilFeito.add(etapa);
+  const marca = marcaAparelho()?.ap || null;
+  if (!marca) return;
+  fetch('/lan/funil', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sala: SALA, etapa, marca, token: conta?.token || null }), keepalive: true }).catch(() => {});
+}
+// o WhatsApp que a pessoa deixou (na entrada ou no cartão da vez): não pergunta de novo neste navegador
+const WHATS_CHAVE = 'sala3d-jogar-whats';
+const temWhats = () => { try { return !!localStorage.getItem(WHATS_CHAVE); } catch { return false; } };
+const numeroWhats = (txt) => {
+  let n = String(txt || '').replace(/\D/g, '');
+  if (n.length >= 12 && n.startsWith('55')) n = n.slice(2);
+  return /^[1-9]\d{9,10}$/.test(n) ? n : null;
+};
+async function guardarWhats(numero) {
+  if (!conta?.token) return false;
+  const r = await post('/lan/whatsapp', { token: conta.token, numero }).catch(() => null);
+  if (!r?.ok) return false;
+  try { localStorage.setItem(WHATS_CHAVE, '1'); } catch { /* sem armazenamento */ }
+  return true;
 }
 function pedirEntrada({ conta: pedeConta = false, sala = false, erro = '' }) {
   $('#entrada').hidden = false;
   fundoDaEntrada(true);
   $('#en-nome-l').hidden = !pedeConta;
+  $('#en-whats-l').hidden = !pedeConta || temWhats();
+  $('#en-entrar').textContent = pedeConta ? 'Entrar e testar grátis' : 'Entrar';
+  if (!vitrineTimer) {
+    mostrarVitrine();
+    vitrineTimer = setInterval(mostrarVitrine, 30_000);
+  }
   // a senha só aparece quando o nome digitado é de uma conta que tem senha (o servidor responde precisaSenha)
   $('#en-senha-l').hidden = true;
   $('#en-sala-l').hidden = !sala;
   $('#en-texto').textContent = pedeConta
-    ? 'Digite o seu nome para entrar.'
+    ? 'Digite um nome para começar. Sem senha e sem cadastro.'
     : 'A sala principal tem senha. Peça a quem te convidou.';
   erroEntrada(erro);
   const campo = formEntrada.elements[pedeConta ? 'nome' : 'sala'];
@@ -197,6 +264,7 @@ formEntrada.addEventListener('submit', async (e) => {
     if (!conta) {
       const nome = f.nome.value.trim().replace(/\s+/g, ' ');
       if (!nome) return erroEntrada('Digite o seu nome.');
+      if (f.whats.value.trim() && !numeroWhats(f.whats.value)) return erroEntrada('O WhatsApp precisa do DDD e do número, por exemplo 62 91234-5678. Ou deixe em branco.');
       let r;
       try { r = await post('/lan/conta', { nome, senha: f.senha.value || undefined }); } catch { r = { ok: false, erro: 'Sem conexão. Tente de novo.' }; }
       if (!r.ok) {
@@ -211,6 +279,9 @@ formEntrada.addEventListener('submit', async (e) => {
       conta = { nome, token: r.token };
       gravarJSON(LAN_CHAVE, conta);
       f.senha.value = '';
+      funil('entrou');
+      const zap = numeroWhats(f.whats.value);
+      if (zap) guardarWhats(zap);
     }
     if (!(await liberarSala(f.sala.value))) return;
     fecharEntrada();
@@ -223,6 +294,7 @@ formEntrada.addEventListener('submit', async (e) => {
 });
 
 async function iniciar() {
+  funil('abriu');
   if (!conta?.token) {
     conta = null;
     pedirEntrada({ conta: true });
@@ -797,6 +869,7 @@ function mostrarVideo() {
   // nada no telão (nem PC nem PS5 na sala): o WhatsApp do dono em destaque, para alugar
   $('#jg-vazio-whats').hidden = ok || !st.entrou || !!a || !!queda;
   if (!ok) mostrarBarra();
+  if (ok && st.entrou && !st.visita) funil('imagem');
   if (ok) return void tentarVoltar();
   $('#jg-vazio b').textContent = !st.entrou ? 'Conectando à sala…' : a ? 'Carregando a imagem…' : queda ? 'A tela do jogo saiu do ar' : 'Nada no telão agora';
   $('#jg-vazio span').textContent = !st.entrou ? 'Só um instante.'
@@ -1160,9 +1233,15 @@ function mostrarCardVez(ligar) {
   const n = f?.lista?.length || 0;
   const fila = $('#vc-fila');
   fila.hidden = pos < 0 && !n;
-  fila.textContent = pos === 0 ? 'Você é o próximo da fila: quando a vez acabar, você é chamado e tem 2 min para começar.'
+  // quando a vez de agora acaba (só com fim conhecido): a estimativa de quem é o próximo
+  const emQuanto = rot === 'Faltam' && tempo ? ` (em ~${tempo})` : '';
+  fila.textContent = pos === 0 ? `Você é o próximo da fila: quando a vez acabar${emQuanto}, você é chamado e tem 2 min para começar.`
     : pos > 0 ? `Você é o ${pos + 1}º da fila.` : n === 1 ? '1 pessoa na fila.' : `${n} pessoas na fila.`;
   $('#vc-dica').hidden = pos >= 0;
+  $('#vc-dica').textContent = !n && !semTeste() && minTeste()
+    ? `Entre na fila: quando a vez acabar${emQuanto}, você testa ${minTeste()} min grátis.`
+    : 'Entre na fila ou reserve um próximo horário.';
+  $('#vc-whats').hidden = !conta || temWhats();
   const bt = $('#vc-fila-bt');
   bt.hidden = !conta;
   bt.dataset.maquina = m;
@@ -1171,6 +1250,16 @@ function mostrarCardVez(ligar) {
   bt.textContent = pos >= 0 ? 'Sair da fila' : 'Entrar na fila';
 }
 $('#vc-fila-bt').addEventListener('click', (e) => mexerNaFila(e.currentTarget));
+$('#vc-whats').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const campo = e.currentTarget.elements.whats;
+  const n = numeroWhats(campo.value);
+  if (!n) return void toast('Digite o DDD e o número, por exemplo 62 91234-5678.', 'warn', 5000);
+  const ok = await guardarWhats(n);
+  if (!ok) return void toast('Não deu para guardar agora. Tente de novo.', 'warn', 5000);
+  $('#vc-whats').hidden = true;
+  toast('Pronto! Quando liberar, a gente te chama no WhatsApp. Entre na fila para ser chamado aqui também.', 'success', 8000);
+});
 $('#vc-reservar').addEventListener('click', () => {
   const sh = st.alvo?.sh;
   abrirAluguel(sh ? { maquina: maquinaDaTela(sh) } : null);
@@ -1234,12 +1323,14 @@ function aplicarLan(e) {
   // a máquina do meu teste: no fim, o aluguel abre nela, no "Jogar agora" (com a 1ª hora mais barata)
   if (fimTeste) maqTesteLan = Object.keys(NOME_MAQ).find((k) => st.lan?.[k]?.teste?.ids?.includes(st.selfId)) || maqTesteLan;
   if (fimTeste && !meuTesteLan) {
+    funil('teste');
     toast(`Teste grátis: você tem ${minTeste()} min para jogar. Depois, é só alugar o PC ou o PS5.`, 'info', 7000);
     diagJogo.marcar('lan: teste grátis começou', { faltaS: falta(fimTeste).s, maquina: st.alvo ? maquinaDaTela(st.alvo.sh) : null });
   }
   if (meuTesteLan && !fimTeste && semTeste()) {
     diagJogo.marcar('lan: teste grátis acabou, abrindo o aluguel', { jogando: !!controle.jogo });
     pediuAluguelEm = Date.now();
+    funil('fim-teste');
     toast(`Seu teste grátis de ${minTeste()} min acabou. Para continuar jogando, alugue o PC ou o PS5.`, 'warn', 10000);
     tirarDoJogo();
     abrirAluguel(maqTesteLan ? { maquina: maqTesteLan, agora: true } : null);
@@ -1345,6 +1436,7 @@ function deixarJogar() {
 }
 // pedido: { maquina, dia, inicio } — a página do aluguel já abre nessa máquina, com essa hora escolhida
 function abrirAluguel(pedido = null) {
+  funil('aluguel');
   if (document.pointerLockElement) document.exitPointerLock();
   const extra = pedido?.maquina ? `&maquina=${pedido.maquina}${pedido.agora ? '&agora=1' : pedido.dia ? `&dia=${pedido.dia}&hora=${pedido.inicio}` : ''}` : '';
   $('#lan-frame').src = `/lan?sala=${encodeURIComponent(SALA)}&embed=1${extra}`;
@@ -1359,7 +1451,15 @@ $('#lan-modal-fechar').addEventListener('click', fecharAluguel);
 $('#lan-modal').addEventListener('click', (e) => { if (e.target === e.currentTarget) fecharAluguel(); });
 addEventListener('message', (e) => {
   const fr = $('#lan-frame');
-  if (e.origin !== location.origin || e.data?.tipo !== 'lan-altura' || e.source !== fr.contentWindow) return;
+  if (e.origin !== location.origin || e.source !== fr.contentWindow) return;
+  // pagou dentro da janela (o Checkout embutido da Stripe, lan.html): a janela fecha sozinha e a vez começa
+  if (e.data?.tipo === 'lan-pago') {
+    const ate = Number(e.data.agoraAte) || 0;
+    toast(ate ? `Pagamento confirmado! Você joga até as ${hora(ate)}. Bom jogo!` : 'Pagamento confirmado! O horário é seu: veja em "Minhas reservas".', 'success', 9000);
+    if (ate) setTimeout(() => { if (!$('#lan-modal').hidden) fecharAluguel(); }, 2500);
+    return;
+  }
+  if (e.data?.tipo !== 'lan-altura') return;
   fr.style.height = `${Math.max(120, Number(e.data.altura) || 0)}px`;
 });
 // entrou em outra conta pela página de aluguel: esta página entra com ela

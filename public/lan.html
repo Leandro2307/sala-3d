@@ -154,6 +154,13 @@
   .combo-pe .sub { flex: 1 1 220px; margin: 0; }
   #pac-resumo b { color: var(--accent); }
   [hidden] { display: none !important; }
+  /* o pagamento dentro da página (Checkout embutido da Stripe, mostrarCheckout): o resto some enquanto paga */
+  body.pagando main > section:not(#checkout-card) { display: none !important; }
+  #checkout-card .row { margin-bottom: 10px; }
+  #checkout { min-height: 420px; border-radius: 12px; overflow: hidden; background: #fff; }
+  .whats-pagar { display: block; margin: 10px 0 0; font-size: 13px; color: var(--muted); text-align: right; }
+  .whats-pagar a { color: #25d366; font-weight: 700; text-decoration: none; }
+  #checkout-card .whats-pagar { text-align: center; }
   @media (prefers-reduced-motion: reduce) { .card { animation: none; } * { transition: none !important; } }
 </style>
 </head>
@@ -168,6 +175,15 @@
   </header>
 
   <div class="msg" id="aviso" hidden></div>
+  <section class="card" id="checkout-card" hidden>
+    <div class="row spread">
+      <h2 style="margin:0">Pagamento</h2>
+      <button type="button" class="link" id="checkout-voltar">← Voltar</button>
+    </div>
+    <p class="sub" style="margin:0 0 10px">Pix ou cartão, sem sair daqui. No Pix, copie o código e pague no app do banco: o horário fica seu assim que cair.</p>
+    <div id="checkout"></div>
+    <p class="whats-pagar">Travou ou prefere pagar de outro jeito? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Fale no WhatsApp</a></p>
+  </section>
 
   <!-- veio pelo QR da TV (/lan?tv=CÓDIGO): a TV entra na conta de quem escaneou (ver /lan/tv) -->
   <section class="card" id="tv-card" hidden>
@@ -248,6 +264,7 @@
       <button type="button" class="primary" id="ja-pagar">Pagar e jogar</button>
       <button type="button" class="primary" id="ja-usar" hidden>Usar do banco e jogar</button>
     </div>
+    <p class="whats-pagar" id="ja-whats" hidden>Prefere pagar pelo WhatsApp? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Chame aqui</a></p>
     <div class="combo" id="pacote" hidden>
       <div class="combo-topo">
         <b id="pac-titulo">Combo</b><span class="pac-selo" id="pac-pct">20% off</span>
@@ -281,6 +298,7 @@
         <button type="button" class="primary" id="pagar" disabled>Pagar</button>
       </div>
     </div>
+    <p class="whats-pagar">Prefere pagar pelo WhatsApp? <a class="whats-link" href="https://wa.me/5562998609537" target="_blank" rel="noopener">Chame aqui</a></p>
   </section>
 
   <section class="card" id="whats" hidden>
@@ -344,6 +362,19 @@
     return t.toISOString().slice(0, 10);
   };
   const hh = (h) => `${String(h).padStart(2, '0')}:00`;
+  // o funil do /jogar (lanhouse.js /lan/funil): a marca do aparelho é a do marca-aparelho.js
+  const funil = (etapa) => {
+    let marca = null;
+    try { marca = localStorage.getItem('lan-aparelho'); } catch { /* sem storage */ }
+    if (marca) post('/lan/funil', { sala, etapa, marca, token: conta?.token || null });
+  };
+  // "Pagar pelo WhatsApp": a mensagem já vai com o nome e a máquina (montada no toque, com o que está escolhido)
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest?.('.whats-link');
+    if (!a) return;
+    const txt = `Olá! Quero alugar o ${NOMES[maquina] || 'PS5'}${conta?.nome ? ` (minha conta: ${conta.nome})` : ''}. Posso pagar por aqui?`;
+    a.href = `https://wa.me/5562998609537?text=${encodeURIComponent(txt)}`;
+  });
 
   function guardarConta(c) {
     conta = c;
@@ -470,6 +501,7 @@
   function desenharJa() {
     const j = dados?.jogarAgora;
     $('#ja').hidden = !j;
+    $('#ja-whats').hidden = !j;
     $('#ja-ou').hidden = !j;
     if (!j) return;
     jaN = Math.min(Math.max(1, jaN), j.max);
@@ -931,15 +963,28 @@
       return aviso('Entre ou crie sua conta para reservar.', 'info');
     }
     botao.disabled = true;
-    // dentro da sala o checkout da Stripe abre numa aba nova (ele não abre dentro de uma janela da
-    // página); a aba é aberta já no toque, senão o navegador bloqueia
-    const aba = embed ? window.open('', '_blank') : null;
-    const r = await post(rota, { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
+    // Com a chave publicável da Stripe (dados.publica), o pagamento abre aqui dentro (mostrarCheckout). Sem ela, dentro
+    // da sala o checkout abre numa aba nova (o hospedado não abre dentro de uma janela da página); a aba é aberta já
+    // no toque, senão o navegador bloqueia. O combo continua no hospedado (o dono também manda o link dele).
+    const embutir = !!dados?.publica && rota === '/lan/reservar' && !!window.fetch;
+    const aba = embed && !embutir ? window.open('', '_blank') : null;
+    const r = await post(rota, { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, ...oQue, ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}), ...(embutir ? { embutido: true, embed } : {}) });
     botao.disabled = false;
     if (sairPorLogin(r) || !r.ok) {
       aba?.close();
       if (r.ok === false && r.erro !== 'login') aviso(r.erro, 'erro');
       return carregar();
+    }
+    funil('pagamento');
+    if (r.clientSecret && r.publica) {
+      escolhidas.clear();
+      return mostrarCheckout(r.clientSecret, r.publica, !!r.pixAberto);
+    }
+    // o servidor não embutiu (sem a chave lá): a aba nova não foi aberta no toque, então vai por um link
+    if (embutir && r.url) {
+      const a = window.open(r.url, '_blank');
+      if (!a) location.href = r.url;
+      return;
     }
     // já tinha um Pix gerado para essas horas: o servidor devolve o mesmo checkout (o mesmo QR)
     if (!aba) return void (location.href = r.url);
@@ -949,6 +994,47 @@
       : 'O pagamento abriu numa aba nova. Depois de pagar, o horário aparece aqui em "Minhas reservas".', 'info');
     carregar();
   }
+
+  // ------------------------------------------------ o pagamento aqui dentro (Checkout embutido da Stripe)
+  let stripeJs = null;
+  let checkoutAberto = null;
+  const carregarStripe = () => stripeJs || (stripeJs = new Promise((ok, falha) => {
+    if (window.Stripe) return ok(window.Stripe);
+    const sc = document.createElement('script');
+    sc.src = 'https://js.stripe.com/v3/';
+    sc.onload = () => (window.Stripe ? ok(window.Stripe) : falha(new Error('Stripe.js')));
+    sc.onerror = () => { stripeJs = null; falha(new Error('Stripe.js')); };
+    document.head.appendChild(sc);
+  }));
+  async function mostrarCheckout(segredo, publica, pixDeNovo = false) {
+    fecharCheckout();
+    aviso(pixDeNovo ? 'Você já tinha gerado um Pix para esse horário: é o mesmo código, pague por ele no app do banco.' : '', 'info');
+    document.body.classList.add('pagando');
+    $('#checkout-card').hidden = false;
+    $('#checkout').innerHTML = '<p class="sub" style="padding:16px;color:#555">Abrindo o pagamento…</p>';
+    $('#checkout-card').scrollIntoView({ block: 'start' });
+    try {
+      const S = await carregarStripe();
+      const c = await S(publica, { locale: 'pt-BR' }).initEmbeddedCheckout({ fetchClientSecret: async () => segredo });
+      $('#checkout').innerHTML = '';
+      c.mount('#checkout');
+      checkoutAberto = c;
+    } catch (err) {
+      $('#checkout').innerHTML = '';
+      aviso('Não deu para abrir o pagamento aqui. Tente de novo ou chame no WhatsApp.', 'erro');
+    }
+  }
+  function fecharCheckout() {
+    try { checkoutAberto?.destroy(); } catch { /* já fechado */ }
+    checkoutAberto = null;
+    document.body.classList.remove('pagando');
+    $('#checkout-card').hidden = true;
+  }
+  $('#checkout-voltar').addEventListener('click', () => {
+    fecharCheckout();
+    aviso('Pagamento não terminado. O horário fica separado para você por até 30 minutos.', 'info');
+    carregar();
+  });
 
   // ------------------------------------------------ volta do checkout
   async function confirmar(sessao, tentativa = 0) {
@@ -969,6 +1055,10 @@
       }
       history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}`);
       return carregar();
+    }
+    if (r.ok && r.status === 'paga') {
+      funil('pagou');
+      if (embed && window.parent !== window) window.parent.postMessage({ tipo: 'lan-pago', agoraAte: r.agoraAte || null }, location.origin);
     }
     if (r.ok && r.status === 'paga' && r.agoraAte) {
       const h0 = r.horas[0] || {};
@@ -999,7 +1089,7 @@
       const a = $('#aviso');
       a.textContent += ' Agora crie uma senha aqui em cima: assim só você usa essas horas.';
     }
-    history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}`);
+    history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}${embed ? '&embed=1' : ''}`);
     carregar();
   }
   mostrarConta();

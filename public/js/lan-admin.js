@@ -270,7 +270,45 @@ export class LanAdmin {
         <div><b>${naFila}</b><span>na fila</span></div>
         <div><b>${this.painel ? prox : '…'}</b><span>horários nas próximas 48 h</span></div>
       </div>
-      <div class="lanadm-maqs">${ORDEM.map((m) => this.htmlMaquina(m, e, agora)).join('')}</div>`;
+      <div class="lanadm-maqs">${ORDEM.map((m) => this.htmlMaquina(m, e, agora)).join('')}</div>
+      ${this.htmlFunil()}`;
+  }
+
+  // O funil do /jogar e quem abriu o pagamento sem pagar (pedido de 2026-12-03: leads do anúncio chegando e poucos
+  // pagando). Aparelhos distintos por etapa (lanhouse.js resumoFunil); o % é da etapa anterior.
+  htmlFunil() {
+    const f = this.painel?.funil;
+    const rec = this.painel?.recuperar || [];
+    if (!f && !rec.length && !(this.painel?.whatsapp || []).length) return '';
+    const NOMES = { abriu: 'Abriu o /jogar', entrou: 'Entrou com o nome', imagem: 'A imagem chegou', teste: 'Começou o teste', 'fim-teste': 'Terminou o teste', aluguel: 'Abriu o aluguel', pagamento: 'Abriu o pagamento', pagou: 'Pagou' };
+    const linhas = (dados) => f.etapas.map((e, i) => {
+      const n = dados[e] || 0;
+      const antes = i ? dados[f.etapas[i - 1]] || 0 : 0;
+      const pct = i && antes ? ` <small>${Math.round((n / antes) * 100)}%</small>` : '';
+      return `<li><span class="lanadm-nome">${NOMES[e] || esc(e)}</span><b>${n}${pct}</b></li>`;
+    }).join('');
+    const msg = (r) => encodeURIComponent(`Oi ${r.conta}! Aqui é da lan house do ${MAQ[r.maquina] || 'PS5'}. Vi que você começou a alugar e não terminou o pagamento. Deu algum problema? Posso te ajudar por aqui.`);
+    // quem deixou o WhatsApp nas últimas 24 h (na entrada do /jogar ou no cartão da vez): chamar quando liberar
+    const avisar = (this.painel?.whatsapp || []).filter((w) => w.criado > this.agoraDe() - 86400_000).slice(0, 15);
+    const msgLivre = (w) => encodeURIComponent(`Oi ${w.conta}! O PS5 liberou: entre em ${location.origin}/jogar e jogue agora.`);
+    return `${avisar.length ? `<div class="lanadm-bloco">
+        <h3>${icon('users', 16)} Pediram aviso no WhatsApp (24 h)</h3>
+        <small class="lanadm-dica">Quem deixou o número na entrada do /jogar ou esperando a vez. Chame quando a máquina liberar.</small>
+        <ul class="lanadm-lista">${avisar.map((w) => `<li><span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)} · ${hora(w.criado)}</span><a class="ghost-btn small" href="https://wa.me/55${esc(w.numero)}?text=${msgLivre(w)}" target="_blank" rel="noopener">Chamar</a></li>`).join('')}</ul>
+      </div>` : ''}
+      ${f ? `<div class="lanadm-bloco">
+        <h3>${icon('users', 16)} Funil do /jogar</h3>
+        <small class="lanadm-dica">Aparelhos que chegaram a cada passo (cada um conta uma vez por dia). O % é de quem passou do passo de cima.</small>
+        <div class="lanadm-funil"><div><b>Hoje</b><ul class="lanadm-lista">${linhas(f.hoje)}</ul></div><div><b>7 dias</b><ul class="lanadm-lista">${linhas(f.semana)}</ul></div></div>
+      </div>` : ''}
+      <div class="lanadm-bloco">
+        <h3>${icon('moeda', 16)} Abriram o pagamento e não pagaram</h3>
+        <small class="lanadm-dica">Dos últimos 3 dias, quem nunca pagou. Com o WhatsApp que a pessoa deixou, é só chamar.</small>
+        ${rec.length ? `<ul class="lanadm-lista">${rec.map((r) => `<li>
+          <span class="lanadm-nome"><b>${esc(r.conta)}</b> · ${MAQ[r.maquina] || ''} · ${new Date(r.quando).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: FUSO })}${r.numero ? ` · ${esc(r.numero)}` : ' · <em>sem WhatsApp</em>'}</span>
+          ${r.numero ? `<a class="ghost-btn small" href="https://wa.me/55${esc(r.numero)}?text=${msg(r)}" target="_blank" rel="noopener">Chamar</a>` : ''}
+        </li>`).join('')}</ul>` : '<small class="lanadm-nada">Ninguém por enquanto.</small>'}
+      </div>`;
   }
 
   htmlMaquina(m, e, agora) {
