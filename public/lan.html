@@ -155,6 +155,8 @@
   @media (max-width: 560px) { .pac-campos { grid-template-columns: 1fr 1fr; } }
   .pac-selo { padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 800; }
   #pac-resumo s { color: var(--muted); }
+  .pac-como { margin: 8px 0 12px; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+  .pac-como b { color: var(--text); }
   .combo { display: grid; gap: 10px; margin: 0 0 12px; padding: 14px; border: 1px solid var(--accent); border-radius: 14px; background: linear-gradient(160deg, rgba(110,231,200,.12), rgba(110,231,200,.03)); }
   .combo-topo { display: flex; align-items: center; gap: 8px; font-size: 15px; }
   .combo > .sub { margin: 0; }
@@ -296,16 +298,15 @@
       <div class="combo-topo">
         <b id="pac-titulo">Combo</b><span class="pac-selo" id="pac-pct">20% off</span>
       </div>
-      <p class="sub" id="pac-txt">O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.</p>
-      <div class="pac-campos">
-        <label>Começa <select id="pac-dia"></select></label>
-        <label>Às <select id="pac-hora"></select></label>
-        <label>Horas por dia <select id="pac-horas"></select></label>
-        <label>Dias seguidos <select id="pac-dias"></select></label>
-      </div>
+      <p class="sub" id="pac-txt"></p>
+      <ul class="pac-como">
+        <li>As horas vão para o <b>seu banco de horas</b> e não vencem</li>
+        <li>Você marca na agenda <b>quando quiser e quantas horas quiser</b> (1 h hoje, 4 h no sábado…)</li>
+        <li>Dá para desmarcar até 2 h antes: a hora volta para o banco</li>
+      </ul>
       <div class="row spread combo-pe">
         <span id="pac-resumo" class="sub"></span>
-        <button type="button" class="primary" id="pac-pagar">Pagar combo</button>
+        <button type="button" class="primary" id="pac-pagar">Comprar combo</button>
       </div>
     </div>
   </section>
@@ -584,12 +585,13 @@
     $('#banco-comprar').textContent = b.preco ? `Comprar ${n} h por ${dinheiro(b.preco.valor * n, b.preco.moeda)}` : `Comprar ${n} h`;
   }
   $('#banco-n').addEventListener('change', desenharBanco);
-  $('#banco-comprar').addEventListener('click', async () => {
+  $('#banco-comprar').addEventListener('click', () => comprarHoras({ horas: Number($('#banco-n').value) }, $('#banco-comprar')));
+  // comprar horas para o banco (avulsas ou o combo)
+  async function comprarHoras(oQue, botao) {
     if (!conta) return;
-    const botao = $('#banco-comprar');
     botao.disabled = true;
     const aba = embed ? window.open('', '_blank') : null;
-    const r = await post('/lan/comprar-horas', { token: conta.token, sala, horas: Number($('#banco-n').value) });
+    const r = await post('/lan/comprar-horas', { token: conta.token, sala, ...oQue });
     botao.disabled = false;
     if (sairPorLogin(r) || !r.ok) {
       aba?.close();
@@ -599,7 +601,7 @@
     if (!aba) return void (location.href = r.url);
     aba.location.href = r.url;
     aviso('O pagamento abriu numa aba nova. Depois de pagar, as horas aparecem aqui no banco de horas.', 'info');
-  });
+  }
   // as horas escolhidas na agenda saem do banco (sem pagar)
   $('#usar').addEventListener('click', () => { if (escolhidas.size) usarBanco({ inicios: [...escolhidas] }, $('#usar')); });
   // jogar agora com o saldo: começa no minuto seguinte, como o pago
@@ -646,97 +648,27 @@
     carregar();
   });
 
-  // ------------------------------------------------ pacote (o mesmo horário vários dias, com desconto: lanhouse.js pacote)
-  const HORAS_GTA = 60; // o que leva para zerar a história do GTA 6 (o PS5 da casa)
-  const pac = { dia: null, hora: 20, horasDia: 3, dias: 20 };
-  let pacChave = '';
-  const opcoes = (lista, sel, f) => lista.map((v) => `<option value="${v}"${v === sel ? ' selected' : ''}>${f(v)}</option>`).join('');
-  const faixa = (de, ate) => Array.from({ length: Math.max(0, ate - de + 1) }, (_, i) => de + i);
-  const horaAgoraBr = () => Number(new Date().toLocaleString('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }));
+  // ------------------------------------------------ combo (pedido de 2026-12-03): 60 h com desconto no banco de horas;
+  // a pessoa marca na agenda quando e quantas horas quiser (lanhouse.js /lan/comprar-horas com combo)
   function desenharPacote() {
     const c = dados?.pacote;
-    $('#pacote').hidden = !maquina || !c;
+    const p = dados?.preco;
+    $('#pacote').hidden = !maquina || !c || !p || !dados.pagar;
     $('#pac-ou').hidden = $('#pacote').hidden;
     if ($('#pacote').hidden) return;
-    $('#pac-pct').textContent = `${Math.round(c.desconto * 100)}% off`;
-    // o PS5 da casa é o do GTA 6: a história leva umas 50 a 60 h (3 h por dia por 20 dias = 60 h)
+    const pct = Math.round(c.desconto * 100);
+    const n = c.minHoras || 60;
+    const un = Math.round(p.valor * (1 - c.desconto));
+    $('#pac-pct').textContent = `${pct}% off`;
     const gta = maquina === 'ps5';
-    $('#pac-titulo').textContent = gta ? 'Combo para zerar o GTA 6' : 'Combo de horas';
+    $('#pac-titulo').textContent = gta ? 'Combo para zerar o GTA 6' : `Combo de ${n} horas`;
     $('#pac-txt').textContent = gta
-      ? 'A história do GTA 6 leva umas 50 a 60 horas. Reserve o mesmo horário vários dias seguidos, com save só seu e a hora mais barata. Se as horas acabarem antes de zerar, é só comprar mais por aqui, com o mesmo desconto. Dá para parcelar no cartão ou pagar no Pix.'
-      : 'O mesmo horário vários dias seguidos, com a hora mais barata. Dá para parcelar no cartão ou pagar no Pix.';
-    const dias = [];
-    for (let d = dados.hoje; d <= dados.ultimo; d = somaDias(d, 1)) dias.push(d);
-    if (!dias.includes(pac.dia)) pac.dia = dias[0];
-    // hoje: só as horas que ainda não acabaram
-    const horas = faixa(pac.dia === dados.hoje ? Math.max(c.abre, horaAgoraBr()) : c.abre, c.fecha - 1);
-    if (!horas.includes(pac.hora)) pac.hora = horas.includes(20) ? 20 : horas[0] ?? c.abre;
-    // desenha os seletores só quando muda o que eles mostram (o carregar roda a cada minuto)
-    // combo de no mínimo c.minHoras (60 h, lanhouse.js PACOTE_MIN_HORAS): só as horas por dia que chegam lá nos dias que
-    // cabem e, para elas, só os dias que fecham o mínimo
-    const min = c.minHoras || 0;
-    const hMin = Math.max(1, Math.ceil(min / c.maxDias));
-    if (pac.horasDia < hMin) pac.horasDia = hMin;
-    const dMin = Math.max(1, Math.ceil(min / pac.horasDia));
-    if (pac.dias < dMin) pac.dias = Math.min(c.maxDias, dMin);
-    const chave = [dias[0], dias.at(-1), horas.join(','), pac.dia, pac.hora, pac.horasDia, pac.dias, c.maxDias, c.maxHorasDia, min].join('|');
-    if (chave !== pacChave) {
-      pacChave = chave;
-      $('#pac-dia').innerHTML = opcoes(dias, pac.dia, (d) => (d === dados.hoje ? 'Hoje' : d === somaDias(dados.hoje, 1) ? 'Amanhã' : `${new Date(`${d}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'short', timeZone: 'UTC' }).replace('.', '')} ${dataBr(d).slice(0, 5)}`));
-      $('#pac-hora').innerHTML = horas.length ? opcoes(horas, pac.hora, hh) : '<option>—</option>';
-      $('#pac-horas').innerHTML = opcoes(faixa(hMin, c.maxHorasDia), pac.horasDia, (n) => `${n} h`);
-      $('#pac-dias').innerHTML = opcoes(faixa(dMin, c.maxDias), pac.dias, (n) => `${n} dia${n > 1 ? 's' : ''}`);
-    }
-    const dia24 = c.abre <= 0 && c.fecha >= 24;
-    const passa = !horas.length || (!dia24 && pac.hora + pac.horasDia > c.fecha);
-    const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
+      ? `A história do GTA 6 leva umas 50 a 60 horas. Leve ${n} horas com a hora mais barata e save só seu. Se acabarem antes de zerar, é só comprar mais. Dá para parcelar no cartão ou pagar no Pix.`
+      : `${n} horas com a hora mais barata, para usar no PC ou no PS5. Dá para parcelar no cartão ou pagar no Pix.`;
+    $('#pac-resumo').innerHTML = `${n} horas · <s>${dinheiro(p.valor * n, p.moeda)}</s> <b>${dinheiro(un * n, p.moeda)}</b> (${dinheiro(un, p.moeda)} a hora)`;
     const botao = $('#pac-pagar');
-    const parar = (txt) => {
-      $('#pac-resumo').textContent = txt;
-      botao.disabled = true;
-      botao.textContent = !conta ? 'Entre para pagar' : 'Pagar combo';
-    };
-    if (passa) return parar(`A sala aluga até as ${hh(c.fecha % 24)}: comece mais cedo ou com menos horas por dia.`);
-    // a prévia do servidor: os dias que entram (o dia que já tem hora reservada é pulado e entra um a mais no fim)
-    const pedido = { dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias };
-    const k = JSON.stringify([maquina, pedido]);
-    const pv = pacPrevia?.k === k ? pacPrevia.r : null;
-    if (!pv || Date.now() - pacPrevia.em > 30_000) pedirPrevia(k, pedido);
-    if (!pv) return parar('Conferindo os dias livres…');
-    if (!pv.ok) return parar(pv.erro || 'Não deu para conferir os dias agora.');
-    const dc = (d) => dataBr(d).slice(0, 5);
-    const periodo = pv.primeiro === pv.ultimo ? `em ${dc(pv.primeiro)}` : `de ${dc(pv.primeiro)} a ${dc(pv.ultimo)}`;
-    const vira = pac.hora + pac.horasDia > 24 ? ' do dia seguinte' : '';
-    // os dias pulados (já tinham hora reservada): antes do 1º, o combo só começa depois; no meio, entra um dia a mais no fim
-    const antes = pv.pulados.filter((d) => d < pv.primeiro);
-    const meio = pv.pulados.filter((d) => d > pv.primeiro);
-    const pula = (antes.length ? ` · ${antes.map(dc).join(', ')} já ${antes.length > 1 ? 'têm' : 'tem'} reserva nesse horário, então começa em ${dc(pv.primeiro)}` : '')
-      + (meio.length ? ` · sem ${meio.map(dc).join(', ')} (já reservado), com ${meio.length > 1 ? `${meio.length} dias` : 'um dia'} a mais no fim` : '');
-    const preco = pv.valor != null ? ` · <s>${dinheiro(pv.cheio, pv.moeda)}</s> <b>${dinheiro(pv.valor, pv.moeda)}</b> (${dinheiro(pv.unidade, pv.moeda)} a hora)` : '';
-    $('#pac-resumo').innerHTML = `${pv.horas} horas · ${periodo}, das ${hh(pac.hora)} às ${hh((pac.hora + pac.horasDia) % 24)}${vira}${pula}${preco}`;
-    botao.disabled = !!faltaJogo || !dados.pagar;
-    botao.textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : pv.valor != null ? `Pagar ${dinheiro(pv.valor, pv.moeda)}` : 'Pagar combo';
-  }
-  // pede a prévia ao servidor (uma de cada vez, a última escolha vale)
-  let pacPrevia = null;
-  let previaTimer = 0;
-  function pedirPrevia(k, pedido) {
-    clearTimeout(previaTimer);
-    previaTimer = setTimeout(async () => {
-      const r = await post('/lan/pacote', { previa: true, sala, maquina, token: conta?.token, ...pedido });
-      // a pessoa mudou alguma coisa enquanto isso: essa resposta já não vale
-      if (JSON.stringify([maquina, { dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias }]) !== k) return;
-      pacPrevia = { k, r, em: Date.now() };
-      desenharPacote();
-    }, 200);
-  }
-  for (const [id, k] of [['#pac-dia', 'dia'], ['#pac-hora', 'hora'], ['#pac-horas', 'horasDia'], ['#pac-dias', 'dias']]) {
-    $(id).addEventListener('change', (e) => {
-      pac[k] = k === 'dia' ? e.target.value : Number(e.target.value);
-      // mudou as horas por dia: os dias seguidos vão para o que fecha as ~60 h da história (o mínimo do combo)
-      if (k === 'horasDia') pac.dias = Math.min(dados?.pacote?.maxDias || 31, Math.ceil((maquina === 'ps5' ? HORAS_GTA : dados?.pacote?.minHoras || 1) / pac.horasDia));
-      desenharPacote();
-    });
+    botao.disabled = false;
+    botao.textContent = !conta ? 'Entre para comprar' : `Comprar ${n} h por ${dinheiro(un * n, p.moeda)}`;
   }
 
   // quem joga agora em cada máquina (aparece nos dois botões)
@@ -971,7 +903,10 @@
   });
   $('#pagar').addEventListener('click', () => pagar({ inicios: [...escolhidas] }, $('#pagar')));
   $('#ja-pagar').addEventListener('click', () => pagar({ agora: true, horas: jaN }, $('#ja-pagar')));
-  $('#pac-pagar').addEventListener('click', () => pagar({ dia: pac.dia, hora: pac.hora, horasDia: pac.horasDia, dias: pac.dias }, $('#pac-pagar'), '/lan/pacote'));
+  $('#pac-pagar').addEventListener('click', () => {
+    if (!conta) return void document.querySelector('input[name="nome"]')?.focus();
+    comprarHoras({ combo: true }, $('#pac-pagar'));
+  });
   async function pagar(oQue, botao, rota = '/lan/reservar') {
     if (!conta) {
       $('#form-login').elements.nome.focus();

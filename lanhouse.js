@@ -746,7 +746,8 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const comprando = sala ? [...movs.values()].filter((m) => m.sala === sala && m.conta === conta && m.motivo === 'compra' && m.status === 'pendente').reduce((s, m) => s + m.delta, 0) : 0;
       let p = null;
       try { p = sala && CHAVE ? await lerPreco() : null; } catch { /* mostra sem o preço */ }
-      const bancoHoras = sala ? { saldo: saldoHoras(sala, conta), comprando, desmarcaH: BANCO_DESMARCA_MS / HORA, maxCompra: BANCO_MAX_COMPRA, pagar: !!CHAVE, preco: p && { valor: p.valor, moeda: p.moeda } } : null;
+      const bancoHoras = sala ? { saldo: saldoHoras(sala, conta), comprando, desmarcaH: BANCO_DESMARCA_MS / HORA, maxCompra: BANCO_MAX_COMPRA, pagar: !!CHAVE, preco: p && { valor: p.valor, moeda: p.moeda },
+        combo: p ? { horas: PACOTE_MIN_HORAS, desconto: PACOTE_DESCONTO, unidade: Math.round(p.valor * (1 - PACOTE_DESCONTO)), moeda: p.moeda } : null } : null;
       res.json({ ok: true, conta, lista, bancoHoras });
     });
 
@@ -842,16 +843,26 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       const sala = idDaSala(b.sala);
       const cfg = (await configDaSala(sala)).lanhouse;
       if (!cfg?.ligada) return res.json({ ok: false, erro: 'Esta sala não está alugando horários.' });
-      const n = Math.floor(Number(b.horas));
+      // combo (pedido de 2026-12-03): as PACOTE_MIN_HORAS (60 h) com PACOTE_DESCONTO vão para o banco de horas, e a
+      // pessoa marca na agenda quando e quantas horas quiser (antes o combo prendia o mesmo horário vários dias seguidos)
+      const combo = b.combo === true;
+      const n = combo ? PACOTE_MIN_HORAS : Math.floor(Number(b.horas));
       if (!(n >= 1 && n <= BANCO_MAX_COMPRA)) return res.json({ ok: false, erro: `Escolha de 1 a ${BANCO_MAX_COMPRA} horas.` });
       try {
         const p = await lerPreco();
         const agora = Date.now();
         const volta = `${origemDe(req)}/lan?sala=${encodeURIComponent(sala)}`;
-        const s = await stripe('POST', 'checkout/sessions', {
-          mode: 'payment',
-          'line_items[0][price]': p.id,
+        const unidade = Math.round(p.valor * (1 - PACOTE_DESCONTO));
+        const itens = combo ? {
+          'line_items[0][price_data][currency]': p.moeda,
+          'line_items[0][price_data][unit_amount]': String(unidade),
+          'line_items[0][price_data][product_data][name]': `Combo para zerar o ${JOGO_PS5}: ${n} horas no banco de horas (${Math.round(PACOTE_DESCONTO * 100)}% off)`,
           'line_items[0][quantity]': String(n),
+          'metadata[combo]': 'sim',
+        } : { 'line_items[0][price]': p.id, 'line_items[0][quantity]': String(n) };
+        const corpo = {
+          mode: 'payment',
+          ...itens,
           success_url: `${volta}&pago={CHECKOUT_SESSION_ID}`,
           cancel_url: `${volta}&cancelado=1&horas=1`,
           expires_at: String(Math.floor((agora + ESPERA_CHECKOUT) / 1000)),
@@ -860,8 +871,18 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
           'metadata[sala]': sala,
           'metadata[conta]': conta,
           'metadata[banco_de_horas]': String(n),
-          'payment_intent_data[description]': `Banco de horas — sala ${sala} — ${conta} — ${n} hora${n > 1 ? 's' : ''}`,
-        });
+          'payment_intent_data[description]': `${combo ? 'Combo (banco de horas)' : 'Banco de horas'} — sala ${sala} — ${conta} — ${n} hora${n > 1 ? 's' : ''}`,
+        };
+        let s;
+        if (combo) {
+          // o combo dá para parcelar no cartão (como o pacote); conta da Stripe que não deixa: sem parcelar
+          try {
+            s = await stripe('POST', 'checkout/sessions', { ...corpo, 'payment_method_options[card][installments][enabled]': 'true' });
+          } catch (err) {
+            if (!/install/i.test(err.message)) throw err;
+            s = await stripe('POST', 'checkout/sessions', corpo);
+          }
+        } else s = await stripe('POST', 'checkout/sessions', corpo);
         const m = novoMov({ sala, conta, delta: n, motivo: 'compra', status: 'pendente', sessao: s.id });
         await guardarMov(m);
         res.json({ ok: true, url: s.url });

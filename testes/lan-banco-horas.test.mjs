@@ -165,6 +165,24 @@ test('comprar horas pela Stripe: só entram no saldo depois de pagas; reiniciar 
   assert.equal(m.bancoHoras.comprando, 0);
 });
 
+test('combo (2026-12-03): 60 h com 20% off no banco de horas, parcelável; pago, a pessoa marca como quiser', async (t) => {
+  const { lan, post, token, pedidos, sessoes } = await montar(t);
+  const tk = await token('ana');
+  const r = await post('/lan/comprar-horas', { token: tk, sala: 's', combo: true, horas: 3 });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const c0 = pedidos.at(-1);
+  assert.equal(c0['line_items[0][quantity]'], '60'); // o combo é sempre de 60 h (o "horas" de fora não vale)
+  assert.equal(c0['line_items[0][price]'], undefined);
+  assert.equal(c0['line_items[0][price_data][unit_amount]'], '800'); // R$ 10 com 20% off
+  assert.equal(c0['payment_method_options[card][installments][enabled]'], 'true');
+  assert.equal(c0['metadata[banco_de_horas]'], '60');
+  assert.equal(c0['metadata[combo]'], 'sim');
+  Object.assign([...sessoes.values()].at(-1), { status: 'complete', payment_status: 'paid' });
+  const c = await post('/lan/confirmar', { sessao: [...sessoes.keys()].at(-1) });
+  assert.equal(c.saldo, 60);
+  assert.equal(lan.saldoHoras('s', 'ana'), 60);
+});
+
 test('compra que vence sem pagar não entra; o Pix pago logo depois do prazo ainda entra', async (t) => {
   const { lan, post, token, sessoes, rel } = await montar(t);
   const tk = await token('ana');
