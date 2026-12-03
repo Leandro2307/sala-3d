@@ -132,6 +132,9 @@ export class LanAdmin {
     this.relogio = setInterval(() => this.passarTempo(), 1000);
     clearInterval(this.recarga);
     this.recarga = setInterval(() => this.carregar(), PAINEL_MS);
+    // a aba Saves acompanha a troca andando (o passo muda a cada poucos segundos)
+    clearInterval(this.recargaSaves);
+    this.recargaSaves = setInterval(() => { if (this.aba === 'saves') this.carregarSaves(); }, 3000);
     setTimeout(() => this.$(`[data-aba="${this.aba}"]`)?.focus(), 30);
   }
 
@@ -139,6 +142,7 @@ export class LanAdmin {
     this.el.hidden = true;
     clearInterval(this.relogio);
     clearInterval(this.recarga);
+    clearInterval(this.recargaSaves);
   }
 
   irPara(aba) {
@@ -743,7 +747,8 @@ export class LanAdmin {
     const hist = v.historico.length
       ? `<ul class="lanadm-lista">${v.historico.map((h) => `<li><span class="lanadm-nome"><b>${esc(h.conta || 'PS5')}</b> ${esc(h.acao || '')}${h.para ? ` <b>${esc(h.para)}</b>` : ''}${h.de ? ` <small>(antes ${esc(h.de)})</small>` : ''}${h.erro ? ` <small class="lanadm-erro">${esc(h.erro)}</small>` : ''}<small>${quando(h.em)}</small></span></li>`).join('')}</ul>`
       : '<small class="lanadm-nada">Nada ainda.</small>';
-    const andando = v.andando ? `<p class="lanadm-explica">${icon('sync', 14)} Trocando o save agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}.</p>` : v.naFila ? `<p class="lanadm-explica">${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa.</p>` : '';
+    const andando = v.andando ? `<p class="lanadm-explica">${icon('sync', 14)} Trocando o save agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}.<br><b>${esc(v.andando.passo)}</b></p>
+      <div class="lanadm-acoes"><button type="button" class="secondary perigo" data-acao="sav-parar">Parar a troca</button></div>` : v.naFila ? `<p class="lanadm-explica">${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa.</p>` : '';
     return `<div class="lanadm-form">
       <p class="lanadm-dica">No fim da vez de quem tem save, o PC da casa salva o jogo dele por cima do save dele (em missão, abandona a missão antes) e guarda a data nova. Depois carrega o save de quem chega, ou o <b>save geral</b> se a pessoa não tem save ou não tem ninguém no próximo horário. O controle fica parado uns 40 s a 1 min durante a troca. Precisa do PS5 direto no ar neste PC.</p>
       <div class="lanadm-acoes">
@@ -803,6 +808,7 @@ export class LanAdmin {
       dados = { conta, data: val('sav-data') };
       ok = `Save de ${conta} guardado.`;
     } else if (a === 'sav-tirar') { dados = { conta: d.conta, remover: true }; ok = `${d.conta} saiu da lista (o save dele continua no PS5).`; }
+    else if (a === 'sav-parar') { ev = 'lan-saves-parar'; dados = {}; ok = 'Troca parada: o controle volta para quem joga.'; }
     else if (a === 'sav-carregar-geral') { ev = 'lan-saves-rodar'; dados = { acao: 'carregar' }; ok = 'Pedido mandado: o PC da casa vai carregar o geral.'; }
     if (!dados) return;
     this.ocupado = true;

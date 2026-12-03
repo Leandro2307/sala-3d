@@ -1803,6 +1803,8 @@ function bindSocket() {
   });
   socket.on('lan', aplicarLan);
   // o PC da casa: trocar o save do GTA 6 (saves-lan.js no servidor)
+  // o dono apertou "Parar" na aba Saves
+  socket.on('saves-parar', () => { if (savesPs5.ocupado) savesPs5.parar = true; });
   socket.on('saves-trabalho', (m) => trabalhoDeSaves(m).catch((err) => socket.emit('saves-feito', { id: m?.id, erros: [String(err?.message || err)] })));
   // um aviso da lan house só para esta pessoa (o save salvo, faltam 10 min…)
   socket.on('lan-aviso', (m) => { if (m?.texto) toast(String(m.texto), m.tipo || 'info', 10000); });
@@ -3355,13 +3357,16 @@ const ps5Nativo = new Ps5Nativo({
 });
 // Os saves do combo do GTA 6 (saves-ps5.js, pedido de 2026-12-03): na virada da vez o servidor pede e este PC
 // salva o jogo de quem saiu e carrega o de quem chega, lendo a imagem do PS5
-const savesPs5 = new SavesPs5({ ps5: ps5Nativo, onEvento: (texto, dados) => diagJogo.evento(texto, dados) });
+let trabalhoSaves = null; // o id do trabalho andando (o passo vai para o painel do dono)
+const savesPs5 = new SavesPs5({ ps5: ps5Nativo, onEvento: (texto, dados) => diagJogo.evento(texto, dados), aoMudar: (passo) => { if (trabalhoSaves) socket?.emit('saves-passo', { id: trabalhoSaves, passo }); } });
 async function trabalhoDeSaves(m) {
   if (!m?.id) return;
   if (!ps5Nativo.noAr) return socket.emit('saves-feito', { id: m.id, erros: ['o PS5 direto não está no ar neste PC'] });
   const quem = [m.salvar ? `salvar ${m.sai}` : '', m.carregar ? `carregar ${m.carregar.geral ? 'o geral' : m.entra}` : ''].filter(Boolean).join(' e ');
   toast(`Saves do GTA 6: ${quem}. O controle de quem joga fica parado até acabar.`, 'info', 6000);
-  const res = await savesPs5.executar({ salvar: m.salvar, carregar: m.carregar });
+  trabalhoSaves = m.id;
+  let res;
+  try { res = await savesPs5.executar({ salvar: m.salvar, carregar: m.carregar }); } finally { trabalhoSaves = null; }
   socket.emit('saves-feito', { id: m.id, ...res });
   if (res.erros?.length) toast(`Saves do GTA 6: ${res.erros.join('; ')}`, 'error', 15000);
   else toast(`Saves do GTA 6 prontos${res.salvo ? ` (${m.sai}: ${res.salvo.data})` : ''}.`, 'success', 6000);

@@ -114,6 +114,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     }
     r.fila.shift();
     r.trabalho = { ...p, enviado: Date.now() };
+    historico(room, { conta: p.sai || p.entra, acao: `começou: ${[p.salvar ? `salvar ${p.sai}` : '', p.carregar ? `carregar ${p.carregar.geral ? 'o geral' : p.entra}` : ''].filter(Boolean).join(' e ')}` });
     hs[0].emit('saves-trabalho', { id: p.id, sai: p.sai, entra: p.entra, salvar: p.salvar, carregar: p.carregar });
     console.log(`[saves] ${room.id}: trabalho ${p.id} — salvar ${p.salvar ? `${p.sai} (${p.salvar.data || 'espaço vazio'})` : 'nada'}, carregar ${p.carregar ? `${p.carregar.geral ? 'o geral' : p.entra} (${p.carregar.data})` : 'nada'}`);
     if (p.carregar && p.entra) aviso(io, room, p.entra, p.carregar.geral ? 'Preparando o PS5 para você (uns 40 s)…' : 'Carregando o seu save do GTA 6 (uns 40 s). O controle volta sozinho.');
@@ -148,6 +149,24 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     await andar(io, room);
   }
 
+  // o passo do trabalho andando (o painel mostra)
+  function passo(room, msg) {
+    const t = rt(room).trabalho;
+    if (t && msg.id === t.id) { t.passo = String(msg.passo || '').slice(0, 160); t.passoEm = Date.now(); }
+  }
+
+  // o dono apertou Parar: o PC da casa larga o trabalho (e responde 'saves-feito' com o erro); a fila esvazia
+  async function parar(io, room) {
+    const r = rt(room);
+    r.fila = [];
+    for (const s of await hubs(io, room)) s.emit('saves-parar');
+    if (r.trabalho) {
+      historico(room, { conta: r.trabalho.sai || r.trabalho.entra, acao: 'parado', erro: 'parado pelo dono' });
+      r.trabalho = null;
+      guardarSala(room).catch(() => {});
+    }
+  }
+
   // ---------------------------------------------------------------- o painel do dono
   function painel(room) {
     const c = cfg(room);
@@ -156,7 +175,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
       ligado: c.ligado, geral: c.geral, combo: c.combo,
       contas: Object.entries(c.contas).map(([conta, v]) => ({ conta, data: v?.data || null, nome: v?.nome || null, em: v?.em || null })).sort((a, b) => a.conta.localeCompare(b.conta)),
       historico: c.historico.slice(0, 15),
-      andando: r.trabalho ? { sai: r.trabalho.sai, entra: r.trabalho.entra, desde: r.trabalho.enviado } : null,
+      andando: r.trabalho ? { sai: r.trabalho.sai, entra: r.trabalho.entra, desde: r.trabalho.enviado, passo: r.trabalho.passo || 'esperando o PC da casa' } : null,
       naFila: r.fila.length,
     };
   }
@@ -202,7 +221,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     return { ok: false, erro: 'Pedido inválido.' };
   }
 
-  return { vigiar, feito, painel, guardar, rodarJa, montar, saveDe };
+  return { vigiar, feito, painel, guardar, rodarJa, montar, saveDe, passo, parar };
 }
 
 module.exports = { criarSavesLan, DATA_RE };

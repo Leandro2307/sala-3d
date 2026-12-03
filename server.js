@@ -2310,6 +2310,12 @@ function attachSockets(io) {
       }
       r({ ok: true, ...savesLan.painel(room) });
     });
+    socket.on('lan-saves-parar', async (_msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala faz isso.' });
+      await savesLan.parar(io, room);
+      r({ ok: true, ...savesLan.painel(room) });
+    });
     socket.on('lan-saves-rodar', (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala faz isso.' });
@@ -2775,6 +2781,10 @@ function attachSockets(io) {
     // liberado. As respostas voltam pelo 'tela-resposta' (com jogo: true).
     const imagem = (s, max) => (typeof s === 'string' && s.length <= max && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : null);
     // o PC da casa terminou de trocar o save do GTA 6 (public/js/saves-ps5.js)
+    socket.on('saves-passo', (msg) => {
+      if (!room || !socket.data.tela || !socket.data.hub) return;
+      savesLan.passo(room, obj(msg));
+    });
     socket.on('saves-feito', (msg) => {
       if (!room || !socket.data.tela || !socket.data.hub) return;
       savesLan.feito(io, room, obj(msg)).catch((err) => console.warn('[saves] feito', err.message));

@@ -26,7 +26,13 @@ const PAUSA_MS = 700; // depois de um toque, quanto espera a tela mudar antes de
 const CARREGANDO_MAX_MS = 120_000; // carregar um save leva ~20 s; com o PS5 ocupado, até 2 min
 const LINHAS_MAX = 18; // 15 espaços + o automático + folga: mais que isso a lista não andou
 
+const TRABALHO_MAX_MS = 5 * 60_000; // o trabalho inteiro: passou disso, desiste e solta quem joga
+const LEITOR_MAX_MS = 90_000; // abrir o leitor (a 1ª vez baixa o português)
+const LER_MAX_MS = 20_000; // uma leitura da tela
+
 const sono = (ms) => new Promise((r) => setTimeout(r, ms));
+// a promessa ou o erro "demorou" depois de ms
+const comPrazo = (p, ms, oQue) => Promise.race([p, new Promise((_, nao) => setTimeout(() => nao(new Error(`${oQue} demorou mais de ${Math.round(ms / 1000)} s`)), ms))]);
 const sem = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // "03/12/26 07:28" (ou como o leitor deixar: "03/12/26 0728", "07.28", "| 03/12/26 07:28 |") → "03/12/26 07:28"
@@ -54,12 +60,19 @@ export class SavesPs5 {
   }
 
   log(texto, dados) {
+    if (this.parar && this.ocupado) throw new Error('parado');
     this.passo = texto;
+    console.log('[saves]', texto, dados || '');
     this.onEvento?.(`saves: ${texto}`, dados);
     this.aoMudar?.(texto);
   }
 
   async leitorPronto() {
+    if (this.leitor) return this.leitor;
+    return comPrazo(this.abrirLeitor(), LEITOR_MAX_MS, 'abrir o leitor de texto');
+  }
+
+  async abrirLeitor() {
     if (this.leitor) return this.leitor;
     if (!this.abrindoLeitor) {
       this.abrindoLeitor = (async () => {
@@ -86,7 +99,7 @@ export class SavesPs5 {
   async lerTela() {
     const c = await this.quadro();
     const w = await this.leitorPronto();
-    const { data } = await w.recognize(c);
+    const { data } = await comPrazo(w.recognize(c), LER_MAX_MS, 'ler a tela');
     return (data.lines || []).map((l) => ({ t: l.text.trim(), y: (l.bbox.y0 + l.bbox.y1) / 2 / c.height, x: l.bbox.x0 / c.width, conf: l.confidence }))
       .filter((l) => l.t);
   }
@@ -134,7 +147,7 @@ export class SavesPs5 {
     rc.filter = 'none';
     rc.putImageData(o, 0, 0);
     const leitor = await this.leitorPronto();
-    const { data } = await leitor.recognize(recorte);
+    const { data } = await comPrazo(leitor.recognize(recorte), LER_MAX_MS, 'ler a linha');
     const t = (data.text || '').replace(/\s+/g, ' ').trim();
     const s = sem(t);
     return { t, data: dataDoTexto(t), auto: /salvamento|automatic/.test(s), vazio: /vazio|compartimento/.test(s), meio: (b.y0 + b.y1) / 2 / c.height };
@@ -168,6 +181,7 @@ export class SavesPs5 {
   }
 
   async tocar(bit, espera = PAUSA_MS) {
+    if (this.parar) throw new Error('parado');
     this.ps5.tocar(bit);
     await sono(espera);
   }
@@ -365,12 +379,16 @@ export class SavesPs5 {
   async executar(pedido) {
     if (this.ocupado) return { erros: ['já tem um trabalho de saves andando'] };
     this.ocupado = true;
+    this.parar = false;
     const res = { salvo: null, carregado: null, erros: [] };
     this.ps5.prenderJogador?.(true);
+    // prazo do trabalho inteiro: estourou, os passos seguintes param (tocar/log dão erro) e quem joga é solto
+    const prazo = setTimeout(() => { this.parar = true; res.erros.push('o trabalho passou de 5 min'); }, TRABALHO_MAX_MS);
     try {
+      this.log('abrindo o leitor de texto');
       await this.leitorPronto();
       if (pedido.salvar) {
-        for (let tentativa = 1; tentativa <= 2 && !res.salvo; tentativa++) {
+        for (let tentativa = 1; tentativa <= 2 && !res.salvo && !this.parar; tentativa++) {
           try { res.salvo = await this.salvar(pedido.salvar); } catch (err) {
             this.log(`salvar falhou (${tentativa}ª): ${err.message}`);
             if (tentativa === 2) res.erros.push(`salvar: ${err.message}`);
@@ -380,19 +398,22 @@ export class SavesPs5 {
       // carrega mesmo se o salvar falhou: quem chega joga o jogo dele (e no fim não grava a história dos
       // outros no save dele); o progresso de quem saiu desde o último save é o que se perde
       if (pedido.carregar?.data) {
-        for (let tentativa = 1; tentativa <= 2 && !res.carregado; tentativa++) {
+        for (let tentativa = 1; tentativa <= 2 && !res.carregado && !this.parar; tentativa++) {
           try { res.carregado = await this.carregar(pedido.carregar); } catch (err) {
             this.log(`carregar falhou (${tentativa}ª): ${err.message}`);
             if (tentativa === 2) res.erros.push(`carregar: ${err.message}`);
           }
         }
       }
-      if (!res.carregado) await this.fecharMenu().catch(() => {});
+      if (!res.carregado && !this.parar) await this.fecharMenu().catch(() => {});
     } catch (err) {
       res.erros.push(err.message);
     } finally {
+      clearTimeout(prazo);
+      if (this.parar && !res.erros.length) res.erros.push('parado pelo dono');
       this.ps5.prenderJogador?.(false);
       this.ocupado = false;
+      this.parar = false;
       this.log(res.erros.length ? `terminou com erro: ${res.erros.join('; ')}` : 'pronto');
     }
     return res;
