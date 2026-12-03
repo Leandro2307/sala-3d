@@ -154,11 +154,13 @@ function fecharEntrada() {
 // Quem chega do anúncio via só "Jogar / Digite o seu nome". Agora a entrada diz o jogo, o teste grátis, o preço depois
 // dele, se o PS5 está livre e quantos jogaram hoje (/lan/vitrine), a cada 30 s enquanto ela está aberta.
 let vitrineTimer = null;
+let vitrineDados = null; // o último /lan/vitrine (o preço do botão grande "Alugar e jogar agora")
 const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 async function mostrarVitrine() {
   let v;
   try { v = await fetch(`/lan/vitrine?sala=${encodeURIComponent(SALA)}`).then((r) => r.json()); } catch { return; }
   if (!v?.ok || !v.ligada) return;
+  vitrineDados = v;
   if (v.jogoPs5) $('#en-jogo').textContent = v.jogoPs5;
   $('#en-teste').textContent = v.testeMin ? `${v.testeMin} min grátis` : 'Assista ao vivo';
   const preco = $('#en-preco');
@@ -295,6 +297,8 @@ formEntrada.addEventListener('submit', async (e) => {
 
 async function iniciar() {
   funil('abriu');
+  mostrarVitrine();
+  setInterval(() => { if ($('#entrada').hidden) mostrarVitrine(); }, 5 * 60_000);
   if (!conta?.token) {
     conta = null;
     pedirEntrada({ conta: true });
@@ -976,8 +980,10 @@ function atualizarBarra() {
   const jb = $('#focus-jogo');
   jb.hidden = !jogavel();
   const cheia = !!document.fullscreenElement;
-  jb.textContent = ver ? (cheia ? 'Sair da tela cheia' : 'Tela cheia') : emJogo ? 'Desligar modo jogo' : 'Modo jogo';
+  jb.textContent = ver ? (cheia ? 'Sair da tela cheia' : 'Tela cheia') : emJogo ? 'Sair do jogo (F8)' : 'Modo jogo';
   jb.classList.toggle('on', emJogo || (ver && cheia));
+  // fora do jogo, o botão grande e o cartão da vez já fazem isso: na barra ele só aparece jogando (o F8 continua)
+  jb.classList.toggle('jg-dup', !emJogo);
   jb.title = ver ? `Agora é a vez de ${vezDeQuem()}: dá para assistir em tela cheia. F8 entra e sai.` : 'Mouse gira a câmera e WASD anda. F8 liga e desliga.';
   $('#focus-jogo-op-wrap').hidden = jb.hidden || ver;
   if (jb.hidden) $('#jogo-op-pop').hidden = true;
@@ -985,9 +991,49 @@ function atualizarBarra() {
   const grande = $('#jg-jogar');
   grande.hidden = jb.hidden || st.controlando || ver; // a vez de outra pessoa: o cartão da vez no lugar dele
   mostrarCardVez(!jb.hidden && !st.controlando && ver && !cheia);
-  grande.textContent = ver ? `▶ Ver em tela cheia · vez de ${vezDeQuem()}`
-    : voltaAoJogo() ? '▶ Voltar ao jogo' : `▶ Modo jogo · ${a ? a.sh.titulo || NOME_MAQ[maquinaDaTela(a.sh)] : ''}`;
+  mostrarBotaoGrande();
   atualizarBotaoTouchpad();
+}
+// O botão grande no meio da imagem diz o que acontece ao tocar (pedido de 2026-12-03, a UX da tela do jogo): jogar
+// grátis, a sua vez, continuar o teste ou alugar, com uma linha de apoio embaixo. "alugar" abre o aluguel no
+// "Jogar agora" em vez de tentar o jogo (antes: o aviso "seu teste já foi usado" e o aluguel por trás).
+function mostrarBotaoGrande() {
+  const grande = $('#jg-jogar');
+  const dica = $('#jg-jogar-dica');
+  if (grande.hidden) return void (dica.hidden = true);
+  const a = st.alvo;
+  const m = a ? maquinaDaTela(a.sh) : null;
+  const nome = a ? a.sh.titulo || NOME_MAQ[m] : '';
+  const v = m ? st.lan?.[m] : null;
+  let tit = `Jogar no ${nome}`;
+  let sub = '';
+  let acao = 'jogar';
+  if (voltaAoJogo()) tit = 'Voltar ao jogo';
+  else if (m && st.lan) {
+    const fimTeste = v?.teste?.ids?.includes(st.selfId) ? v.teste.fim : st.lan.teste?.[st.selfId] || null;
+    if (idsDaVez(m).includes(st.selfId)) {
+      tit = `Jogar no ${nome}`;
+      sub = v?.aberta ? 'Sua vez, até alguém novo chegar' : v?.fim ? `Sua vez: faltam ${falta(v.fim).texto}` : 'Sua vez';
+    } else if (fimTeste && fimTeste > Date.now() + lanDif) {
+      tit = 'Continuar o teste grátis';
+      sub = `Faltam ${falta(fimTeste).texto}`;
+    } else if (podeJogarLan(m)) {
+      tit = minTeste() ? 'Jogar grátis' : `Jogar no ${nome}`;
+      sub = minTeste() ? `${minTeste()} min de teste, sem cadastro` : '';
+    } else if (lanLivre(m) && livreNaFila(m) && !testeDeOutro(m)) {
+      acao = 'alugar';
+      tit = 'Alugar e jogar agora';
+      sub = vitrineDados?.precoAgora ? `${reais(vitrineDados.precoAgora.valor)} a hora, no Pix ou cartão` : 'No Pix ou cartão, começa em 1 minuto';
+    }
+  }
+  grande.dataset.acao = acao;
+  grande.classList.toggle('alugar', acao === 'alugar');
+  $('#jj-tit').textContent = tit;
+  $('#jj-sub').textContent = sub;
+  $('#jj-sub').hidden = !sub;
+  grande.setAttribute('aria-label', sub ? `${tit}. ${sub}` : tit);
+  dica.textContent = acao === 'alugar' ? 'O seu teste grátis já foi usado.' : 'Teclado e mouse ou controle. F8 sai do jogo.';
+  dica.hidden = false;
 }
 // Como no modo TV: a imagem ocupa a janela toda e a barra some com o mouse parado. Jogando (ou controlando em tela
 // cheia) o mouse é do jogo: a barra só volta com ele encostado no topo da janela.
@@ -1051,6 +1097,7 @@ setInterval(async () => {
   if (r && rtc.soAssisto(a.u.id, a.sh?.key)) texto += ' · só para assistir (quem joga recebe em Full HD)';
   if (r?.turn) texto += ` · via TURN${r.turn === 'udp' ? '' : ' (TCP)'}`;
   $('#focus-qualidade').textContent = texto;
+  document.body.classList.toggle('jg-selo', !!opcoesJogo.get('selo'));
 }, 1000);
 
 // ------------------------------------------------------------------ lan house
@@ -1179,7 +1226,7 @@ function textoVez0(m) {
     }
     const f = filaDe(m);
     if (f?.livres && !f.livres.includes(st.selfId)) return { texto: `${NOME_MAQ[m]}: vez de ${f.chamada?.conta || f.lista[0]?.conta} (1º da fila)` };
-    return { texto: semTeste() ? `${NOME_MAQ[m]} livre · alugue para jogar` : `${NOME_MAQ[m]} livre · ${minTeste()} min grátis`, livre: true };
+    return { texto: semTeste() || !minTeste() ? `${NOME_MAQ[m]} livre agora` : `${NOME_MAQ[m]} livre · ${minTeste()} min grátis`, livre: true };
   }
   const minha = idsDaVez(m).includes(st.selfId);
   // liberado até alguém novo entrar: sem fim
@@ -1277,6 +1324,8 @@ function mostrarVezLan() {
     if (!st.lan) continue;
     const v = textoVez(m);
     el.textContent = v.texto;
+    // com uma tela só no ar, só o status da máquina dela (o do PC olhando o PS5 era ruído)
+    el.classList.toggle('outra', !!st.alvo && telasNoAr().length <= 1 && maquinaDaTela(st.alvo.sh) !== m);
     for (const c of ['minha', 'livre', 'acabando']) el.classList.toggle(c, !!v[c]);
     if (!v.minha || v.teste) continue;
     // 10, 5 e 1 min antes do fim: aviso escrito e a voz da lan house (só o menor que já chegou:
@@ -1298,7 +1347,7 @@ function mostrarVezLan() {
   foco.classList.toggle('minha', !!v.minha);
   foco.classList.toggle('acabando', !!v.acabando);
 }
-setInterval(() => { if (st.lan) mostrarVezLan(); }, 1000);
+setInterval(() => { if (st.lan) { mostrarVezLan(); mostrarBotaoGrande(); } }, 1000);
 
 function aplicarLan(e) {
   const assistia = st.alvo && soVerLan() ? maquinaDaTela(st.alvo.sh) : null; // a máquina que eu assistia sem ser a minha vez
@@ -2713,6 +2762,7 @@ function sairDoJogo() {
 for (const id of ['#focus-jogo', '#jg-jogar']) {
   $(id).addEventListener('click', (e) => {
     e.currentTarget.blur();
+    if (e.currentTarget.dataset.acao === 'alugar' && st.alvo && !controle.jogo) return void abrirAluguel({ maquina: maquinaDaTela(st.alvo.sh), agora: true });
     alternarJogo();
   });
 }
