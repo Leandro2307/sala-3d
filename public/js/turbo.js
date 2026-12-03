@@ -2952,10 +2952,18 @@ export class TurboRecebe {
     // lenta: a imagem parada e a fila "cheia" vêm daí, não da conexão. No teste de 2026-11-05 01:09 a
     // página do iPhone parou ~6 s, o turbo desistiu ("lento") e o vídeo normal levou mais 8 s para
     // voltar. Agora espera PARADA_GRACA_MS depois que ela volta, e pede um quadro-chave se faltar.
-    const vigiaAtrasou = s.vigiouEm ? agora - s.vigiouEm - 250 : 0;
+    // Página escondida (outro app, tela travada ouvindo o jogo) conta como parada o tempo todo: o
+    // aparelho não desenha, a fila não baixa e nada disso é a conexão. Relatório do Bruno (2026-12-02
+    // 21:23): o celular ficou escondido e o turbo desistiu pela fila no fundo, depois 4 vezes "sem imagem"
+    // (12 s cada, sem desenhar) e ficou no vídeo normal até o fim. O Chrome escondido roda o vigia a cada
+    // ~1 s, bem no limite dos 750 ms, por isso a parada sozinha não pegava.
+    const escondida = typeof document !== 'undefined' && document.hidden;
+    const passou = s.vigiouEm ? agora - s.vigiouEm : 0;
+    const vigiaAtrasou = passou ? passou - 250 : 0;
     s.vigiouEm = agora;
-    if (vigiaAtrasou > 750 || s.ritmo.parada) {
-      if (vigiaAtrasou > 750) {
+    if (escondida || vigiaAtrasou > 750 || s.ritmo.parada) {
+      if (escondida) s.inicio += passou; // o tempo escondido não conta para o "sem imagem"
+      else if (vigiaAtrasou > 750) {
         this.onEvento?.('turbo: a página ficou parada (não é a conexão)', { ms: Math.round(vigiaAtrasou + 250) });
         s.inicio += vigiaAtrasou;
       }
@@ -2964,7 +2972,7 @@ export class TurboRecebe {
       s.filaLentaDesde = 0;
       s.fundoDesde = 0;
       s.janelaViagem = [];
-      if (s.esperaChave) this.pedirChave(s, true);
+      if (s.esperaChave && !escondida) this.pedirChave(s, true);
     }
     const graca = agora - (s.paradaEm || -1e9) < PARADA_GRACA_MS;
     // nada apareceu: este aparelho/PC não deu conta — vídeo normal de volta
