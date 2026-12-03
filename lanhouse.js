@@ -1179,6 +1179,12 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
         const s = Math.floor(pos / HORA) * HORA;
         const fimHora = s + HORA;
         const tem = daHora(sala, m, s, agora);
+        // de outra pessoa ainda pagando (checkout ou Pix aberto): o liberado pelo dono passa na frente e a
+        // hora dela é solta; se ela pagar depois, vira "devolver" (tardeDemais), como pagar tarde demais
+        if (tem && tem.conta !== nome && tem.status === 'pendente') {
+          await mudarStatus([tem], 'cancelada');
+          continue;
+        }
         if (tem && tem.conta !== nome) break;
         // a hora inteira já é dela (comprada): não gasta o liberado
         if (tem && !tem.fimCedo) { pos = fimHora; continue; }
