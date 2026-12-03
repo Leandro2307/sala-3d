@@ -1144,7 +1144,20 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   // A pessoa entrou: o tempo liberado para ela começa agora (ou no fim da vez dela que já está correndo). Vira
   // reservas pagas de cortesia nas horas cheias, a última com o fim cedo. Hora de outra pessoa no caminho corta
   // o resto; máquina ocupada por outra pessoa agora: continua esperando. Devolve as máquinas que começaram.
-  async function comecarLiberadas(sala, conta, agora = Date.now()) {
+  // Uma de cada vez por conta: o join, o login e a volta de 5 s do servidor chamam juntos, e duas rodando ao
+  // mesmo tempo (os awaits do banco no meio) davam o tempo em dobro: a segunda via a vez que a primeira acabou
+  // de criar e esticava no fim dela (o usuário liberou 3 h e o rodrigo13111 ficou com 6 h, 2026-12-03).
+  const comecandoLiberadas = new Map();
+  function comecarLiberadas(sala, conta, agora) {
+    const chave = `${sala}|${limparNome(conta)}`;
+    const p = (comecandoLiberadas.get(chave) || Promise.resolve())
+      .catch(() => {})
+      .then(() => comecarLiberadasJa(sala, conta, agora ?? Date.now()));
+    comecandoLiberadas.set(chave, p);
+    p.finally(() => { if (comecandoLiberadas.get(chave) === p) comecandoLiberadas.delete(chave); }).catch(() => {});
+    return p;
+  }
+  async function comecarLiberadasJa(sala, conta, agora) {
     const nome = limparNome(conta);
     const comecou = [];
     for (const r of [...reservas.values()].filter((x) => x.status === 'aguardando' && x.sala === sala && x.conta === nome)) {
