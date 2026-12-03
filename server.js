@@ -2204,6 +2204,18 @@ function attachSockets(io) {
         r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
       }
     });
+    // lan house: o dono põe ou tira horas do banco de horas de uma conta (lanhouse.js darHoras)
+    socket.on('lan-horas', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala mexe no banco de horas.' });
+      const { conta, horas } = obj(msg);
+      try {
+        r(await lan.darHoras({ sala: room.id, conta, horas }));
+      } catch (err) {
+        console.warn('[lan] banco de horas', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
+      }
+    });
     socket.on('lan-desmarcar', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala desmarca horário.' });

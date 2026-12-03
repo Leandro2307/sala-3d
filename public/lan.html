@@ -119,6 +119,11 @@
   .lista li.vazia { justify-content: center; border-style: dashed; color: var(--muted); padding: 16px; text-align: center; }
   .tag { flex: none; font-size: 11.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 999px; }
   .tag.esperando { color: var(--warn); background: rgba(251,191,36,.1); }
+  .tag.banco { color: #c4b5fd; background: rgba(167,139,250,.14); }
+  .banco-saldo { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; }
+  .banco-saldo b { font-size: 28px; line-height: 1; color: var(--text); }
+  .banco-campos label { flex: none; }
+  .lista li .acoes { display: flex; align-items: center; gap: 6px; flex: none; }
   .agora { font-size: 12.5px; color: var(--muted); }
   .jogos { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
   .jogo { position: relative; display: grid; padding: 0; overflow: hidden; text-align: left; font-weight: 600; border-radius: 12px; }
@@ -202,6 +207,18 @@
     </form>
   </section>
 
+  <!-- banco de horas (lanhouse.js BANCO): o saldo, comprar horas soltas; usar é na agenda, desmarcar em "Minhas reservas" -->
+  <section class="card" id="banco" hidden>
+    <h2>Banco de horas</h2>
+    <div class="banco-saldo"><b id="banco-saldo">0 h</b><span class="sub" id="banco-sub"></span></div>
+    <p class="sub" id="banco-txt" style="margin:0 0 10px"></p>
+    <div class="row banco-campos" id="banco-compra">
+      <label>Comprar <select id="banco-n"></select></label>
+      <span class="sub" id="banco-preco" style="flex:1 1 120px"></span>
+      <button type="button" class="primary" id="banco-comprar">Comprar horas</button>
+    </div>
+  </section>
+
   <section class="card" id="passo-maquina">
     <h2><span class="passo">1</span>O que você quer alugar?</h2>
     <div class="maquinas" id="maquinas">
@@ -258,7 +275,10 @@
     </label>
     <div class="row spread rodape">
       <span id="resumo" class="sub"></span>
-      <button type="button" class="primary" id="pagar" disabled>Pagar</button>
+      <div class="row">
+        <button type="button" class="primary" id="usar" hidden>Usar do banco</button>
+        <button type="button" class="primary" id="pagar" disabled>Pagar</button>
+      </div>
     </div>
   </section>
 
@@ -299,6 +319,7 @@
   const escolhidas = new Set();
   let jogos = []; // os jogos do PC da casa
   let jogo = null; // o escolhido (id)
+  let bancoH = null; // banco de horas da conta nesta sala: { saldo, comprando, desmarcaH, maxCompra, pagar, preco } (/lan/minhas)
   const CAPA_STEAM = (id) => `https://cdn.cloudflare.steamstatic.com/steam/apps/${id}/library_600x900.jpg`;
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -362,7 +383,11 @@
     $('#login').hidden = !!conta;
     $('#conta').hidden = !conta;
     $('#minhas').hidden = !conta;
-    if (!conta) $('#whats').hidden = true;
+    if (!conta) {
+      $('#whats').hidden = true;
+      bancoH = null;
+    }
+    desenharBanco();
     if (conta) {
       $('#conta-nome').textContent = conta.nome;
       $('#conta-avatar').textContent = (conta.nome || '?').trim()[0] || '?';
@@ -476,8 +501,93 @@
     const faltaJogo = maquina === 'pc' && jogos.length && !jogo;
     $('#pagar').disabled = !n || faltaJogo;
     $('#pagar').textContent = !conta ? 'Entre para pagar' : faltaJogo ? 'Escolha o jogo' : n && p ? `Pagar ${dinheiro(p.valor * n, p.moeda)}` : 'Pagar';
+    // banco de horas: com saldo, as horas escolhidas saem dele (sem pagar); o Pagar fica como a outra opção
+    const saldo = conta ? bancoH?.saldo || 0 : 0;
+    const usar = $('#usar');
+    usar.hidden = !saldo;
+    usar.disabled = !n || faltaJogo || n > saldo;
+    usar.textContent = !n ? `Usar do banco (${saldo} h)` : n > saldo ? `No banco: só ${saldo} h` : `Usar ${n} h do banco (fica ${saldo - n} h)`;
+    $('#pagar').classList.toggle('primary', !saldo || n > saldo);
     desenharPacote();
   }
+
+  // ------------------------------------------------ banco de horas (lanhouse.js BANCO)
+  function desenharBanco() {
+    const b = bancoH;
+    $('#banco').hidden = !conta || !b || (!b.saldo && !b.comprando && !b.pagar);
+    if ($('#banco').hidden) return;
+    $('#banco-saldo').textContent = `${b.saldo} h`;
+    $('#banco-sub').textContent = b.comprando ? `· comprando ${b.comprando} h (esperando o pagamento)` : 'guardadas na sua conta';
+    $('#banco-txt').textContent = b.saldo
+      ? `Escolha o PC ou o PS5 e as horas na agenda, e toque em "Usar do banco". Dá para desmarcar até ${b.desmarcaH} h antes: a hora volta para o saldo. As horas não vencem.`
+      : 'Compre horas agora e escolha quando jogar depois: 1 hora hoje, 2 horas no fim de semana… Elas ficam guardadas na sua conta e não vencem.';
+    $('#banco-compra').hidden = !b.pagar;
+    const sel = $('#banco-n');
+    if (sel.options.length !== Math.min(b.maxCompra || 20, 20)) {
+      const ops = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20].filter((n) => n <= (b.maxCompra || 20));
+      const antes = Number(sel.value) || 5;
+      sel.innerHTML = ops.map((n) => `<option value="${n}"${n === antes ? ' selected' : ''}>${n} h</option>`).join('');
+    }
+    const n = Number(sel.value) || 1;
+    $('#banco-preco').textContent = b.preco ? `${dinheiro(b.preco.valor * n, b.preco.moeda)} (${dinheiro(b.preco.valor, b.preco.moeda)} a hora)` : '';
+    $('#banco-comprar').textContent = b.preco ? `Comprar ${n} h por ${dinheiro(b.preco.valor * n, b.preco.moeda)}` : `Comprar ${n} h`;
+  }
+  $('#banco-n').addEventListener('change', desenharBanco);
+  $('#banco-comprar').addEventListener('click', async () => {
+    if (!conta) return;
+    const botao = $('#banco-comprar');
+    botao.disabled = true;
+    const aba = embed ? window.open('', '_blank') : null;
+    const r = await post('/lan/comprar-horas', { token: conta.token, sala, horas: Number($('#banco-n').value) });
+    botao.disabled = false;
+    if (sairPorLogin(r) || !r.ok) {
+      aba?.close();
+      if (r.ok === false && r.erro !== 'login') aviso(r.erro, 'erro');
+      return;
+    }
+    if (!aba) return void (location.href = r.url);
+    aba.location.href = r.url;
+    aviso('O pagamento abriu numa aba nova. Depois de pagar, as horas aparecem aqui no banco de horas.', 'info');
+  });
+  // as horas escolhidas na agenda saem do banco (sem pagar)
+  $('#usar').addEventListener('click', async () => {
+    if (!conta || !escolhidas.size) return;
+    const botao = $('#usar');
+    botao.disabled = true;
+    const r = await post('/lan/usar-horas', { token: conta.token, sala, maquina, jogo: maquina === 'pc' ? jogo : null, inicios: [...escolhidas], ...(maquina === 'ps5' ? { dublagem: $('#dublagem-on').checked } : {}) });
+    botao.disabled = false;
+    if (sairPorLogin(r)) return;
+    if (r.erro === 'senha') {
+      pediuSenha = false;
+      pedirSenhaDepois();
+      return aviso('Para usar as horas do banco, crie uma senha aqui em cima (assim só você usa as suas horas). Depois toque em "Usar do banco" de novo.', 'info');
+    }
+    if (!r.ok) {
+      aviso(r.erro, 'erro');
+      return carregar();
+    }
+    escolhidas.clear();
+    const h0 = r.horas[0] || {};
+    const quando = r.horas.length > 6 ? `${r.horas.length} horas` : r.horas.map((h) => `${dataBr(h.dia)} às ${hh(h.hora)}`).join(', ');
+    aviso(`Marcado com o banco de horas! ${h0.maquina || ''}${h0.jogo ? ` (${h0.jogo})` : ''}: ${quando}. Ficaram ${r.saldo} h no banco. Na hora, entre na sala com a sua conta para jogar.`, 'ok');
+    carregar();
+  });
+  // desmarcar uma hora do banco (até desmarcaH antes): volta para o saldo
+  $('#minhas-lista').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-desmarcar]');
+    if (!b || !conta) return;
+    if (b.dataset.certeza !== '1') {
+      b.dataset.certeza = '1';
+      b.textContent = 'Toque de novo para desmarcar';
+      setTimeout(() => { if (b.isConnected) { b.dataset.certeza = ''; b.textContent = 'Desmarcar'; } }, 4000);
+      return;
+    }
+    b.disabled = true;
+    const r = await post('/lan/desmarcar-horas', { token: conta.token, id: b.dataset.desmarcar });
+    if (sairPorLogin(r)) return;
+    aviso(r.ok ? `Desmarcado: a hora voltou para o banco. Agora você tem ${r.saldo} h.` : r.erro, r.ok ? 'ok' : 'erro');
+    carregar();
+  });
 
   // ------------------------------------------------ pacote (o mesmo horário vários dias, com desconto: lanhouse.js pacote)
   const HORAS_GTA = 60; // o que leva para zerar a história do GTA 6 (o PS5 da casa)
@@ -627,7 +737,10 @@
   });
 
   async function carregar() {
-    if (!maquina) return carregarAgora();
+    if (!maquina) {
+      carregarMinhas();
+      return carregarAgora();
+    }
     const r = await post('/lan/horarios', { sala, dia, maquina, token: conta?.token });
     if (!r.ok) return aviso(r.erro || 'Não deu para carregar os horários.', 'erro');
     if (!r.ligada) {
@@ -674,11 +787,20 @@
 
   async function carregarMinhas() {
     if (!conta) return;
-    const r = await post('/lan/minhas', { token: conta.token });
+    const r = await post('/lan/minhas', { token: conta.token, sala });
     if (sairPorLogin(r)) return;
     if (!r.ok) return;
+    bancoH = r.bancoHoras || null;
+    desenharBanco();
+    resumo();
     $('#minhas-lista').innerHTML = r.lista.length
-      ? r.lista.map((m) => `<li><span><b>${m.maquina}</b>${m.jogo ? ` · ${esc(m.jogo)}` : ''} · ${dataBr(m.dia)} · ${hh(m.hora)}–${m.fimCedo ? hm(m.fimCedo) : hh((m.hora + 1) % 24)}${m.sala !== sala ? ` · sala ${m.sala}` : ''}</span><span class="tag ${m.status === 'paga' ? '' : 'esperando'}">${m.status === 'paga' ? 'pago' : m.status === 'devolver' ? 'pago tarde: será devolvido' : 'aguardando pagamento'}</span></li>`).join('')
+      ? r.lista.map((m) => {
+        const tag = m.banco
+          ? '<span class="tag banco">banco de horas</span>'
+          : `<span class="tag ${m.status === 'paga' ? '' : 'esperando'}">${m.status === 'paga' ? 'pago' : m.status === 'devolver' ? 'pago tarde: será devolvido' : 'aguardando pagamento'}</span>`;
+        const desmarcar = m.desmarca ? `<button type="button" class="link perigo" data-desmarcar="${esc(m.id)}">Desmarcar</button>` : '';
+        return `<li><span><b>${m.maquina}</b>${m.jogo ? ` · ${esc(m.jogo)}` : ''} · ${dataBr(m.dia)} · ${hh(m.hora)}–${m.fimCedo ? hm(m.fimCedo) : hh((m.hora + 1) % 24)}${m.sala !== sala ? ` · sala ${m.sala}` : ''}</span><span class="acoes">${desmarcar}${tag}</span></li>`;
+      }).join('')
       : '<li class="vazia">Nenhuma reserva ainda. Escolha a máquina e o horário acima.</li>';
     // pagou entrando só com o nome: pede a senha agora (antes de 2026-11-30 era antes de pagar)
     if (r.lista.some((m) => m.status === 'paga')) pedirSenhaDepois();
@@ -817,6 +939,22 @@
   async function confirmar(sessao, tentativa = 0) {
     if (!tentativa) aviso('Conferindo o pagamento…', 'info');
     const r = await post('/lan/confirmar', { sessao });
+    if (r.ok && r.compra) {
+      // compra para o banco de horas
+      if (r.status === 'paga') aviso(`Pagamento confirmado! ${r.horas} hora${r.horas > 1 ? 's' : ''} no seu banco de horas (agora você tem ${r.saldo} h). Escolha o PC ou o PS5 e os horários aqui embaixo, quando quiser.`, 'ok');
+      else if (r.status === 'pendente' && r.pixAte && tentativa < 200) {
+        aviso('Esperando o Pix… Assim que você pagar no app do banco, as horas entram no seu banco de horas. O código vale 10 minutos.', 'info');
+        return setTimeout(() => confirmar(sessao, tentativa + 1), 5000);
+      } else if (r.status === 'pendente' && tentativa < 5) return setTimeout(() => confirmar(sessao, tentativa + 1), 3000);
+      else if (r.status === 'cancelada') aviso('O prazo do pagamento acabou. Compre de novo quando quiser.', 'info');
+      else aviso('O pagamento ainda não foi confirmado. Assim que a Stripe confirmar, as horas entram no seu banco de horas.', 'info');
+      if (r.status === 'paga' && semSenha()) {
+        pedirSenhaDepois();
+        $('#aviso').textContent += ' Agora crie uma senha aqui em cima: assim só você usa essas horas.';
+      }
+      history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}`);
+      return carregar();
+    }
     if (r.ok && r.status === 'paga' && r.agoraAte) {
       const h0 = r.horas[0] || {};
       aviso(`Pagamento confirmado! ${h0.maquina || ''}${h0.jogo ? ` (${h0.jogo})` : ''}: pode jogar agora, até as ${hm(r.agoraAte)}. Entre na sala com a sua conta${h0.jogo ? ': o jogo já vai estar abrindo' : ''}. Pode fechar esta aba.`, 'ok');
@@ -852,7 +990,7 @@
   mostrarConta();
   if (params.get('pago')) confirmar(params.get('pago'));
   else if (params.get('cancelado')) {
-    aviso('Pagamento cancelado. O horário fica separado para você por até 30 minutos: escolha de novo e pague para garantir.', 'info');
+    aviso(params.get('horas') ? 'Compra de horas cancelada. Nada foi cobrado.' : 'Pagamento cancelado. O horário fica separado para você por até 30 minutos: escolha de novo e pague para garantir.', 'info');
     history.replaceState(null, '', `/lan?sala=${encodeURIComponent(sala)}`);
   }
   // veio da oferta de quem assistia (oferta-aluguel.js): o dia e a hora livre já escolhidos (carregar tira se não estiver mais livre)

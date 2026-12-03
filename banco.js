@@ -113,6 +113,20 @@ const TABELAS = [
     criado  TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (conta)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: o banco de horas (lanhouse.js). Cada linha é um movimento (compra, o dono pôs ou tirou, usou na agenda,
+  // desmarcou); o saldo é a soma dos que valem (status 'ok'). A compra esperando o pagamento fica 'pendente'.
+  `CREATE TABLE IF NOT EXISTS sala3d_horas (
+    id      VARCHAR(32)  NOT NULL,
+    sala    VARCHAR(40)  NOT NULL,
+    conta   VARCHAR(20)  NOT NULL,
+    delta   INT          NOT NULL,
+    motivo  VARCHAR(20)  NOT NULL,
+    status  VARCHAR(12)  NOT NULL,
+    sessao  VARCHAR(255) NULL,
+    criada  BIGINT       NOT NULL,
+    PRIMARY KEY (id),
+    KEY (sala, conta)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -126,6 +140,7 @@ const reservasArq = arquivo('reservas.json');
 const testesArq = arquivo('testes.json');
 const whatsArq = arquivo('whatsapp.json');
 const igArq = arquivo('instagram.json');
+const horasArq = arquivo('horas.json');
 let pool = null;
 
 async function iniciar() {
@@ -417,6 +432,27 @@ async function lerInstagrams(contas) {
   return Object.fromEntries(linhas.map((l) => [l.conta, l.ig]));
 }
 
+// Banco de horas da lan house: todos os movimentos [{ id, sala, conta, delta, motivo, status, sessao, criada }] e
+// guardar um (o mesmo id substitui: a compra paga muda de 'pendente' para 'ok')
+async function lerHoras() {
+  if (!pool) return Object.values(horasArq.mapa).map((m) => ({ ...m }));
+  const [linhas] = await pool.query('SELECT id, sala, conta, delta, motivo, status, sessao, criada FROM sala3d_horas');
+  return linhas.map((l) => ({ ...l, delta: Number(l.delta), criada: Number(l.criada), sessao: l.sessao || null }));
+}
+async function salvarHoras(m) {
+  const linha = { id: m.id, sala: m.sala, conta: m.conta, delta: m.delta, motivo: m.motivo, status: m.status, sessao: m.sessao || null, criada: m.criada };
+  if (!pool) {
+    horasArq.mapa[m.id] = linha;
+    horasArq.salvar();
+    return;
+  }
+  await pool.query(
+    `INSERT INTO sala3d_horas (id, sala, conta, delta, motivo, status, sessao, criada) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE status = VALUES(status), sessao = VALUES(sessao)`,
+    [linha.id, linha.sala, linha.conta, linha.delta, linha.motivo, linha.status, linha.sessao, linha.criada],
+  );
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -427,10 +463,11 @@ async function encerrar() {
   testesArq.agora();
   whatsArq.agora();
   igArq.agora();
+  horasArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, encerrar };
