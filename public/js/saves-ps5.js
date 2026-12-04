@@ -22,7 +22,8 @@ import { jogoNaTela } from './avisos-botoes.js';
 const TESS_URL = '/vendor/tesseract/tesseract.esm.min.js';
 const BIT_X = 1 << 0, BIT_O = 1 << 1, BIT_OPTIONS = 1 << 9;
 const BIT_CIMA = 1 << 12, BIT_BAIXO = 1 << 13, BIT_DIREITA = 1 << 15;
-const PAUSA_MS = 700; // depois de um toque, quanto espera a tela mudar antes de ler
+const PAUSA_MS = 450; // depois de um toque, quanto espera a tela mudar antes de ler (o menu anda na hora)
+const TELA_W = 1280; // a leitura da tela inteira: menor que 1920 lê ~2x mais rápido; a linha marcada é lida em 1920
 const LISTA_MAX_MS = 12_000; // do ✕ no menu Jogo até a lista de saves aparecer
 const CARREGANDO_MAX_MS = 120_000; // carregar um save leva ~20 s; com o PS5 ocupado, até 2 min
 const LINHAS_MAX = 18; // 15 espaços + o automático + folga: mais que isso a lista não andou
@@ -63,9 +64,12 @@ export class SavesPs5 {
   log(texto, dados) {
     if (this.parar && this.ocupado) throw new Error('parado');
     this.passo = texto;
-    console.log('[saves]', texto, dados || '');
+    // o tempo de cada passo desde o começo do trabalho (o servidor guarda o último, para ver onde demora)
+    const seg = this.t0 ? Math.round((performance.now() - this.t0) / 100) / 10 : 0;
+    if (this.passos && this.passos.length < 80) this.passos.push({ s: seg, t: String(texto).slice(0, 120) });
+    console.log('[saves]', `${seg}s`, texto, dados || '');
     this.onEvento?.(`saves: ${texto}`, dados);
-    this.aoMudar?.(texto);
+    this.aoMudar?.(`${texto} · ${seg}s`);
   }
 
   async leitorPronto() {
@@ -90,15 +94,15 @@ export class SavesPs5 {
 
   // ---------------------------------------------------------------- olhar a tela
   // o quadro do PS5 agora, numa tela (canvas) do tamanho dele (até 1920 de largura)
-  async quadro() {
-    const c = await this.ps5.quadroAgora(1920);
+  async quadro(maxW = 1920) {
+    const c = await this.ps5.quadroAgora(maxW);
     if (!c) throw new Error('sem imagem do PS5');
     return c;
   }
 
   // o texto da tela inteira: [{ t, y, x }] (y e x em fração da altura e da largura)
   async lerTela() {
-    const c = await this.quadro();
+    const c = await this.quadro(TELA_W);
     const w = await this.leitorPronto();
     const { data } = await comPrazo(w.recognize(c), LER_MAX_MS, 'ler a tela');
     return (data.lines || []).map((l) => ({ t: l.text.trim(), y: (l.bbox.y0 + l.bbox.y1) / 2 / c.height, x: l.bbox.x0 / c.width, conf: l.confidence }))
@@ -189,15 +193,18 @@ export class SavesPs5 {
 
   // ---------------------------------------------------------------- os caminhos
   // da tela em que estiver até a lista "Jogo" (Salvar / Carregar / Novo)
+  // Passando pela pausa, anota se está em missão (this.viuMissao: o lado direito mostra "Abandonar missão")
   async irAoMenuJogo() {
+    this.viuMissao = undefined;
     for (let i = 0; i < 14; i++) {
-      const { tela } = await this.qualTela();
+      const { tela, missao } = await this.qualTela();
       if (tela === 'menu-jogo') return true;
-      if (tela === 'jogo') { await this.tocar(BIT_OPTIONS, 1200); continue; }
+      if (tela === 'jogo') { await this.tocar(BIT_OPTIONS, 900); continue; }
       if (tela === 'pausa') {
+        this.viuMissao = missao;
         const b = await this.lerBarra();
         const s = sem(b?.t);
-        if (/jogo/.test(s)) { await this.tocar(BIT_X, 1000); continue; }
+        if (/jogo/.test(s)) { await this.tocar(BIT_X, 800); continue; }
         await this.tocar(/mapa/.test(s) ? BIT_BAIXO : BIT_CIMA);
         continue;
       }
@@ -239,7 +246,7 @@ export class SavesPs5 {
     for (let i = 0; i < 6; i++) {
       const b = await this.lerBarra();
       const s = sem(b?.t);
-      if (s.includes(palavra)) { await this.tocar(BIT_X, 1500); return true; }
+      if (s.includes(palavra)) { await this.tocar(BIT_X, 1200); return true; }
       // a ordem é Salvar, Carregar, Novo
       const ordem = ['salvar', 'carregar', 'novo'];
       const aqui = ordem.findIndex((p) => s.includes(p));
@@ -249,14 +256,27 @@ export class SavesPs5 {
   }
 
   // anda na lista (Carregar ou Salvar) até a linha que cumpre achou(linha); a linha é lida 2 vezes antes do ✕
-  async acharNaLista(achou, nome) {
+  // linhas: a leitura da tela com a lista (de esperarLista). Se a linha procurada aparece nela, desce direto até
+  // perto dela (uma antes) em vez de ler linha por linha; a confirmação (2 leituras) é a mesma
+  async acharNaLista(achou, nome, linhas) {
     let antes = null, iguais = 0;
     this.primeira = null;
+    let pulo = 0;
+    if (linhas) {
+      try { pulo = await this.quantoDescer(achou, linhas); } catch { pulo = 0; }
+    }
     for (let i = 0; i < LINHAS_MAX; i++) {
       const b = await this.lerBarra();
       if (i === 0) this.primeira = b;
+      if (i === 0 && pulo > 1) {
+        this.log(`a linha está ${pulo} abaixo: descendo ${pulo - 1} direto`);
+        for (let k = 0; k < pulo - 1; k++) await this.tocar(BIT_BAIXO, 220);
+        await sono(250);
+        antes = null;
+        continue;
+      }
       if (b && achou(b)) {
-        await sono(350);
+        await sono(150);
         const b2 = await this.lerBarra();
         if (b2 && achou(b2)) return b2;
       }
@@ -264,23 +284,46 @@ export class SavesPs5 {
       const chave = b ? `${b.t}|${b.meio.toFixed(3)}` : null;
       if (chave && chave === antes) { if (++iguais >= 2) break; } else iguais = 0;
       antes = chave;
-      await this.tocar(BIT_BAIXO, 600);
+      await this.tocar(BIT_BAIXO, 400);
     }
     throw new Error(`não achei ${nome} na lista`);
+  }
+
+  // quantas linhas abaixo da marcada está a procurada, pela leitura da tela inteira (0: não sei)
+  async quantoDescer(achou, linhas) {
+    const doTexto = (t) => { const s = sem(t); return { t, data: dataDoTexto(t), auto: /salvamento|automatic/.test(s), vazio: /vazio|compartimento/.test(s) }; };
+    const comData = linhas.filter((l) => l.x < 0.5 && (dataDoTexto(l.t) || /compartimento vazio/.test(sem(l.t)))).sort((a, b) => a.y - b.y);
+    if (comData.length < 2) return 0;
+    const alvo = comData.find((l) => achou(doTexto(l.t)));
+    if (!alvo) return 0;
+    const passos = comData.slice(1).map((l, i) => l.y - comData[i].y).filter((d) => d > 0.01).sort((a, b) => a - b);
+    if (!passos.length) return 0;
+    const altura = passos[0]; // a menor distância entre duas linhas lidas = uma linha
+    const c = await this.quadro();
+    const img = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
+    const b = this.barra(img);
+    if (!b) return 0;
+    const meio = (b.y0 + b.y1) / 2 / c.height;
+    const n = Math.round((alvo.y - meio) / altura);
+    return n > 0 && n < LINHAS_MAX ? n : 0;
   }
 
   // espera o jogo voltar depois de carregar (a tela de carregamento não tem texto de menu)
   async esperarJogo() {
     const fim = performance.now() + CARREGANDO_MAX_MS;
-    await sono(8000);
-    let jogo = 0;
-    while (performance.now() < fim) {
-      const { tela } = await this.qualTela();
-      if (tela === 'pergunta-carregar') { await this.tocar(BIT_X, 2000); continue; }
-      jogo = tela === 'jogo' ? jogo + 1 : 0;
-      if (jogo >= 2 && (await this.estrela())) return true;
-      if (jogo >= 4) return true; // sem a estrela (HUD escondido numa cena), mas sem menu também
-      await sono(2000);
+    await sono(4000);
+    // a estrela do canto (olhada barata, sem o leitor) 2x seguidas = o jogo voltou; o leitor só de vez em quando
+    // (a pergunta de carregar ainda na tela, ou uma cena sem o HUD)
+    let jogo = 0, estrelas = 0;
+    for (let i = 1; performance.now() < fim; i++) {
+      if (await this.estrela()) { if (++estrelas >= 2) return true; } else estrelas = 0;
+      if (i % 5 === 0) {
+        const { tela } = await this.qualTela();
+        if (tela === 'pergunta-carregar') { await this.tocar(BIT_X, 2000); continue; }
+        jogo = tela === 'jogo' ? jogo + 1 : 0;
+        if (jogo >= 3) return true; // sem a estrela (HUD escondido numa cena), mas sem menu também
+      }
+      await sono(700);
     }
     throw new Error('o jogo não voltou depois de carregar');
   }
@@ -292,11 +335,11 @@ export class SavesPs5 {
     let ultima = null;
     while (performance.now() < fim) {
       ultima = await this.qualTela();
-      if (ultima.tela === `lista-${tipo}` || ultima.tela === 'lista') return true;
+      if (ultima.tela === `lista-${tipo}` || ultima.tela === 'lista') return ultima.linhas;
       // a outra lista (o ✕ caiu no item errado): erro já, sem andar nela
       if (ultima.tela === `lista-${tipo === 'salvar' ? 'carregar' : 'salvar'}`) break;
       this.log(`esperando a lista de ${tipo} (vi "${ultima.tela}")`);
-      await sono(1200);
+      await sono(600);
     }
     const lido = (ultima?.texto || '').replace(/\s+/g, ' ').trim().slice(0, 90);
     console.log('[saves] lista não apareceu; texto lido:', ultima?.texto);
@@ -308,17 +351,18 @@ export class SavesPs5 {
   // protegidas: as datas que nunca podem ser sobrescritas (o geral e os saves dos outros). → a data nova
   async salvar({ data, protegidas = [] }) {
     await this.irAoMenuJogo();
-    // em missão (o "Salvar jogo" apagado): abandona e volta ao menu
-    if (await this.emMissao()) {
+    // em missão (o "Salvar jogo" apagado): abandona e volta ao menu. A pausa já foi vista no caminho (viuMissao);
+    // só se o menu Jogo já estava aberto volta à pausa para olhar
+    if (this.viuMissao === true || (this.viuMissao === undefined && (await this.emMissao()))) {
       await this.abandonarMissao();
       await this.irAoMenuJogo();
     }
     await this.escolherNoMenuJogo('salvar');
-    await this.esperarLista('salvar');
+    const linhas = await this.esperarLista('salvar');
     const proibidas = new Set(protegidas.filter((p) => p && p !== data));
     let linha;
     try {
-      linha = data ? await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`) : null;
+      linha = data ? await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`, linhas) : null;
     } catch {
       this.log(`o save ${data} não está na lista: vai num espaço vazio`);
     }
@@ -335,38 +379,39 @@ export class SavesPs5 {
         const d = dataDoTexto(v.texto);
         if (linha.data && d && d !== linha.data) { await this.tocar(BIT_O); throw new Error(`a pergunta é de ${d}, não de ${linha.data}`); }
         if (d && proibidas.has(d)) { await this.tocar(BIT_O); throw new Error(`${d} é de outra pessoa`); }
-        await this.tocar(BIT_X, 2500);
+        await this.tocar(BIT_X, 1800);
         continue;
       }
       if (v.tela === 'lista-salvar' || v.tela === 'lista') break;
-      await sono(800);
+      await sono(500);
     }
     // o save novo sobe ao topo, marcado: a data dele é a nova data da pessoa. Espera ele aparecer (a lista pode
     // voltar antes de o save terminar): a data do topo tem que ser outra que a de antes e a da linha usada
     const velha = this.primeira && !this.primeira.auto ? this.primeira.data : null;
     let topo = null;
-    for (let i = 0; i < 6; i++) {
-      await sono(1000);
+    for (let i = 0; i < 10; i++) {
+      await sono(600);
       const b = await this.lerBarra(); // depois de salvar, a lista volta marcada no topo (no save novo)
       if (b?.data && !b.auto && b.data !== linha.data && b.data !== velha) { topo = b; break; }
     }
     const nova = topo?.data;
     if (!nova) throw new Error('salvou, mas não consegui ler a data nova');
     this.log(`salvo: ${nova}`, { nome: topo.t });
-    await this.tocar(BIT_O, 900); // volta ao menu Jogo
-    return { data: nova, nome: topo.t.replace(dataDoTexto(topo.t) ? /\d{2}\s*\/.*$/ : /$^/, '').trim() };
+    await this.tocar(BIT_O, 700); // volta ao menu Jogo
+    const nome = topo.t.replace(dataDoTexto(topo.t) ? /\d{2}\s*\/.*$/ : /$^/, '').replace(/^[^\p{L}\d(]+/u, '').trim();
+    return { data: nova, nome };
   }
 
   // carrega o save de "data" (de quem chega, ou o geral)
   async carregar({ data }) {
     await this.irAoMenuJogo();
     await this.escolherNoMenuJogo('carregar');
-    await this.esperarLista('carregar');
-    await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`);
+    const linhas = await this.esperarLista('carregar');
+    await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`, linhas);
     this.log(`carregando ${data}`);
-    await this.tocar(BIT_X, 1500);
+    await this.tocar(BIT_X, 1200);
     const v = await this.qualTela();
-    if (v.tela === 'pergunta-carregar') await this.tocar(BIT_X, 1500);
+    if (v.tela === 'pergunta-carregar') await this.tocar(BIT_X, 1000);
     else if (v.tela === 'lista-carregar' || v.tela === 'lista') throw new Error('o ✕ não abriu a pergunta de carregar');
     await this.esperarJogo();
     this.log(`carregado: ${data}`);
@@ -376,7 +421,7 @@ export class SavesPs5 {
   // do menu Jogo volta à pausa e olha o lado direito: em missão fica na pausa (true, para abandonar); fora dela
   // volta ao menu Jogo (false)
   async emMissao() {
-    await this.tocar(BIT_O, 900);
+    await this.tocar(BIT_O, 700);
     const { tela, missao } = await this.qualTela();
     if (tela === 'pausa' && missao) return true;
     await this.irAoMenuJogo();
@@ -397,7 +442,9 @@ export class SavesPs5 {
     if (this.ocupado) return { erros: ['já tem um trabalho de saves andando'] };
     this.ocupado = true;
     this.parar = false;
-    const res = { salvo: null, carregado: null, erros: [] };
+    this.t0 = performance.now();
+    this.passos = [];
+    const res = { salvo: null, carregado: null, erros: [], passos: this.passos };
     this.ps5.prenderJogador?.(true);
     // prazo do trabalho inteiro: estourou, os passos seguintes param (tocar/log dão erro) e quem joga é solto
     const prazo = setTimeout(() => { this.parar = true; res.erros.push('o trabalho passou de 5 min'); }, TRABALHO_MAX_MS);

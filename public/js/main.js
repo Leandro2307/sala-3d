@@ -3373,6 +3373,8 @@ const ps5Nativo = new Ps5Nativo({
 // salva o jogo de quem saiu e carrega o de quem chega, lendo a imagem do PS5
 let trabalhoSaves = null; // o id do trabalho andando (o passo vai para o painel do dono)
 const savesPs5 = new SavesPs5({ ps5: ps5Nativo, onEvento: (texto, dados) => diagJogo.evento(texto, dados), aoMudar: (passo) => { if (trabalhoSaves) socket?.emit('saves-passo', { id: trabalhoSaves, passo }); } });
+// o leitor de texto (tesseract) pronto antes da troca: abrir na hora custava segundos de controle parado
+setInterval(() => { if (ps5Nativo.noAr && !savesPs5.leitor && !savesPs5.abrindoLeitor) savesPs5.abrirLeitor().catch(() => {}); }, 30_000);
 async function trabalhoDeSaves(m) {
   if (!m?.id) return;
   if (!ps5Nativo.noAr) return socket.emit('saves-feito', { id: m.id, erros: ['o PS5 direto não está no ar neste PC'] });

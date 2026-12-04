@@ -126,6 +126,9 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     const t = r.trabalho;
     if (!t || !msg || msg.id !== t.id) return;
     r.trabalho = null;
+    // o tempo de cada passo (o painel mostra o último trabalho, para ver onde demora)
+    const passos = Array.isArray(msg.passos) ? msg.passos.slice(0, 80).map((p) => ({ s: Number(p?.s) || 0, t: String(p?.t || '').slice(0, 120) })) : [];
+    r.ultimo = { id: t.id, sai: t.sai, entra: t.entra, em: Date.now(), total: Math.round((Date.now() - (t.enviado || t.criado)) / 1000), passos };
     const c = room.savesGta || (room.savesGta = {});
     c.contas = c.contas && typeof c.contas === 'object' ? c.contas : {};
     const erros = Array.isArray(msg.erros) ? msg.erros.map((e) => String(e).slice(0, 200)).slice(0, 4) : [];
@@ -177,6 +180,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
       historico: c.historico.slice(0, 15),
       andando: r.trabalho ? { sai: r.trabalho.sai, entra: r.trabalho.entra, desde: r.trabalho.enviado, passo: r.trabalho.passo || 'esperando o PC da casa' } : null,
       naFila: r.fila.length,
+      ultimo: r.ultimo || null,
     };
   }
 
