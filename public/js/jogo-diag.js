@@ -124,6 +124,12 @@ export class DiagJogo {
     if (info.video) this.contarQuadros(info.video);
   }
 
+  // Jogando de verdade agora: no modo jogo de quem joga, com a imagem chegando (uma amostra com quadros nos últimos
+  // 10 s) e a página na frente. As páginas avisam o servidor ('lan-jogando') para o tempo jogado de cada conta.
+  jogandoAgora() {
+    return this.sessao?.lado === 'joga' && document.visibilityState === 'visible' && Date.now() - (this.ultimaImagem || 0) < 10_000;
+  }
+
   // devolve o relatório da sessão que acabou (ou null) e oferece baixar
   parar(oferecer = true) {
     const s = this.sessao;
@@ -512,6 +518,7 @@ export class DiagJogo {
     resumo.culpa = s.parte === 1 && s.amostras.length < 2 ? null : culpaDe(resumo, la, CELULAR ? 'seu celular' : 'seu PC');
     s.culpas = contarCulpa(s.culpas || {}, resumo.culpa);
     s.amostras.push({ ...resumo, sala, cru: s.amostras.length % 15 === 0 ? cru : undefined });
+    if ((resumo.fpsFinal ?? resumo.naTela ?? 0) > 0) this.ultimaImagem = Date.now();
     this.virarParte();
     console.log(`[modo-jogo] chegada: recebido ${resumo.recebido} → decodificado ${resumo.decodificado} → na tela ${resumo.naTela} qps · ${resumo.largura}x${resumo.altura} · ${resumo.kbps} kbps · decodifica ${resumo.decMs} ms (${resumo.decodificador}${resumo.placa ? ', placa' : ''}) · buffer ${resumo.bufferMs} ms (som ${resumo.somBufferMs} ms) · controle ${resumo.controleRttMs} ms · atraso total ~${resumo.atrasoMs} ms · perdidos ${resumo.perdidos} · congelou ${resumo.congelou} (${resumo.congeladoMs} ms) · rtt ${resumo.rttMs} ms · ${resumo.caminho}${la ? ` · lá: captura ${la.captura}, enviado ${la.enviado}, limite ${la.limite}` : ' · sem notícia de lá'}${resumo.motivo ? ` · MOTIVO: ${resumo.motivo}` : ''}`, { resumo, sala });
     this.julgar(resumo, 'joga');

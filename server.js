@@ -950,6 +950,73 @@ function testeNaMaquina(room, m, agora = Date.now()) {
   if (!t || t.fim <= agora) return null;
   return [...room.users.values()].some((u) => u.conta === t.conta) ? t : null;
 }
+// Quanto tempo cada conta teve a vez e quanto jogou de verdade (pedido de 2026-12-03: "Rodrigo13111 6 h total, 4:30
+// jogadas realmente"). A cada 30 s: quem está com a vez de cada máquina (pago, liberado, banco, até alguém novo ou
+// teste grátis) ganha os segundos em "vez"; se a página dessa conta avisou 'lan-jogando' nesse meio-tempo (imagem
+// chegando, página aberta), também em "jogou". Vai para o banco (sala3d_tempo) a cada minuto, somado por dia.
+const TEMPO_PASSO_MS = 30_000;
+const jogandoLan = new Map(); // `${sala}|${conta}` → último 'lan-jogando'
+const tempoPendente = new Map(); // `${sala}|${conta}|${dia}|${maquina}` → { sala, conta, dia, maquina, vez, jogou, ultimo }
+let tempoUltimo = 0;
+const diaBr = (ms) => new Date(ms - 3 * 3600_000).toISOString().slice(0, 10); // Brasília (UTC−3)
+function contarTempoLan(agora = Date.now()) {
+  const seg = tempoUltimo ? Math.min(agora - tempoUltimo, 2 * TEMPO_PASSO_MS) / 1000 : 0;
+  tempoUltimo = agora;
+  if (!seg) return;
+  for (const room of rooms.values()) {
+    if (!room.config?.lanhouse?.ligada) continue;
+    for (const m of lan.MAQUINAS) {
+      const conta = lan.jogadorAgora(room.id, m, agora)?.conta || testeNaMaquina(room, m, agora)?.conta;
+      if (!conta) continue;
+      const jogou = agora - (jogandoLan.get(`${room.id}|${conta}`) || 0) < TEMPO_PASSO_MS + 10_000;
+      const dia = diaBr(agora);
+      const k = `${room.id}|${conta}|${dia}|${m}`;
+      const t = tempoPendente.get(k) || { sala: room.id, conta, dia, maquina: m, vez: 0, jogou: 0, ultimo: 0 };
+      t.vez += seg;
+      if (jogou) t.jogou += seg;
+      t.ultimo = agora;
+      tempoPendente.set(k, t);
+    }
+  }
+  for (const [k, t] of jogandoLan) if (agora - t > 10 * 60_000) jogandoLan.delete(k);
+}
+async function gravarTempoLan() {
+  if (!tempoPendente.size) return;
+  const lista = [...tempoPendente.values()];
+  tempoPendente.clear();
+  try {
+    await banco.somarTempo(lista);
+  } catch (err) {
+    console.warn('[lan] tempo', err.code || err.message);
+    // volta para a próxima vez (somando ao que chegou nesse meio-tempo)
+    for (const t of lista) {
+      const k = `${t.sala}|${t.conta}|${t.dia}|${t.maquina}`;
+      const v = tempoPendente.get(k);
+      if (v) Object.assign(v, { vez: v.vez + t.vez, jogou: v.jogou + t.jogou, ultimo: Math.max(v.ultimo, t.ultimo) });
+      else tempoPendente.set(k, t);
+    }
+  }
+}
+// o ranking para o painel do dono: por conta, o total de sempre, dos últimos 7 dias e de hoje (o que ainda não foi
+// para o banco entra junto)
+async function tempoLan(sala, agora = Date.now()) {
+  const linhas = await banco.lerTempo(sala);
+  for (const t of tempoPendente.values()) if (t.sala === sala) linhas.push({ ...t });
+  const hoje = diaBr(agora), semana = diaBr(agora - 6 * 86400_000);
+  const por = new Map();
+  for (const l of linhas) {
+    const c = por.get(l.conta) || { conta: l.conta, vez: 0, jogou: 0, vez7: 0, jogou7: 0, vezHoje: 0, jogouHoje: 0, ps5: 0, pc: 0, dias: new Set(), ultimo: 0 };
+    c.vez += l.vez; c.jogou += l.jogou;
+    if (l.dia >= semana) { c.vez7 += l.vez; c.jogou7 += l.jogou; }
+    if (l.dia === hoje) { c.vezHoje += l.vez; c.jogouHoje += l.jogou; }
+    c[l.maquina === 'ps5' ? 'ps5' : 'pc'] += l.vez;
+    c.dias.add(l.dia);
+    c.ultimo = Math.max(c.ultimo, l.ultimo);
+    por.set(l.conta, c);
+  }
+  const desde = linhas.reduce((a, l) => (!a || l.dia < a ? l.dia : a), null);
+  return { desde, contas: [...por.values()].map((c) => ({ ...c, dias: c.dias.size })).sort((a, b) => b.jogou - a.jogou || b.vez - a.vez) };
+}
 function estadoLan(room) {
   if (!room.config?.lanhouse?.ligada) return { ligada: false };
   const e = { ligada: true };
@@ -1991,6 +2058,12 @@ function attachSockets(io) {
       comecarTesteLan(room, quem, tela);
     });
 
+    // lan house: a página de quem joga avisa a cada 30 s que a imagem está chegando e a página está aberta
+    // (jogo-diag.js jogandoAgora); o contarTempoLan soma isso como "jogou de verdade" de quem está com a vez
+    socket.on('lan-jogando', () => {
+      if (room && user?.conta) jogandoLan.set(`${room.id}|${user.conta}`, Date.now());
+    });
+
     // lan house: entrar ou sair da fila da vez de uma máquina (fila-lan.js)
     socket.on('lan-fila', (msg, ack) => {
       const r = resposta(ack);
@@ -2283,7 +2356,8 @@ function attachSockets(io) {
         const igs = await banco.lerInstagrams(p.testes.map((t) => t.conta)).catch(() => ({}));
         for (const u of room?.users.values() || []) if (u.conta && u.ig) igs[u.conta] = u.ig;
         const testes = p.testes.map((t) => ({ ...t, instagram: igs[t.conta] || null }));
-        r({ ok: true, ...p, testes, naSala, testeMax: TESTE_MAX_MIN, webhook: room?.lanWebhook || '' });
+        const tempo = room ? await tempoLan(room.id).catch(() => null) : null;
+        r({ ok: true, ...p, testes, naSala, tempo, testeMax: TESTE_MAX_MIN, webhook: room?.lanWebhook || '' });
       } catch (err) {
         console.warn('[lan] painel', err.message);
         r({ ok: false, erro: 'Não deu para carregar agora.' });
@@ -3371,6 +3445,9 @@ async function main() {
       for (const conta of new Set([...room.users.values()].map((u) => u.conta).filter(Boolean))) comecarLiberadasDe(room, conta);
     }
   }, 5000).unref();
+  // o tempo de cada conta com a vez e jogando (contarTempoLan): conta a cada 30 s, grava a cada minuto
+  setInterval(() => contarTempoLan(), TEMPO_PASSO_MS).unref();
+  setInterval(() => gravarTempoLan(), 60_000).unref();
 
   const httpServer = http.createServer(app);
   io.attach(httpServer);
@@ -3383,6 +3460,8 @@ async function main() {
     console.log(`\n  ${sinal}: encerrando a sala...`);
     setTimeout(() => process.exit(0), 5000).unref();
     io.close();
+    contarTempoLan();
+    await gravarTempoLan().catch(() => {});
     await banco.encerrar().catch(() => {});
     process.exit(0);
   };

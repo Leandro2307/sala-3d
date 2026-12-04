@@ -138,6 +138,20 @@ const TABELAS = [
     PRIMARY KEY (dia, marca, etapa),
     KEY (dia, etapa)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: quanto tempo cada conta teve a vez e quanto jogou de verdade (pedido de 2026-12-03: "Rodrigo13111 6 h
+  // total, 4:30 jogadas"), somado em segundos por dia e máquina (server.js contarTempoLan). vez_s: com a vez (pago,
+  // liberado, banco, teste grátis); jogou_s: dentro disso, com a imagem chegando e a página aberta (lan-jogando).
+  `CREATE TABLE IF NOT EXISTS sala3d_tempo (
+    sala     VARCHAR(40) NOT NULL,
+    conta    VARCHAR(20) NOT NULL,
+    dia      CHAR(10)    NOT NULL,
+    maquina  VARCHAR(8)  NOT NULL,
+    vez_s    INT         NOT NULL DEFAULT 0,
+    jogou_s  INT         NOT NULL DEFAULT 0,
+    ultimo   BIGINT      NOT NULL DEFAULT 0,
+    PRIMARY KEY (sala, conta, dia, maquina),
+    KEY (sala, dia)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -153,6 +167,7 @@ const whatsArq = arquivo('whatsapp.json');
 const igArq = arquivo('instagram.json');
 const horasArq = arquivo('horas.json');
 const funilArq = arquivo('funil.json');
+const tempoArq = arquivo('tempo.json');
 let pool = null;
 
 async function iniciar() {
@@ -189,6 +204,11 @@ async function iniciar() {
     await pool.query('ALTER TABLE sala3d_reservas ADD COLUMN fim_cedo BIGINT NULL AFTER dublagem').catch(() => {});
     // o pacote montado pelo dono (várias horas num pagamento só, com desconto): o id dele
     await pool.query('ALTER TABLE sala3d_reservas ADD COLUMN pacote VARCHAR(16) NULL AFTER fim_cedo').catch(() => {});
+    // WhatsApp: um número em uma conta só (salvarWhatsapp). O que ficou repetido de antes fica na conta mais nova e o
+    // banco passa a recusar o mesmo número em duas contas
+    await pool.query(`DELETE w1 FROM sala3d_whatsapp w1 JOIN sala3d_whatsapp w2 ON w1.numero = w2.numero AND w1.conta <> w2.conta
+      AND (w1.criado < w2.criado OR (w1.criado = w2.criado AND w1.conta < w2.conta))`).catch(() => {});
+    await pool.query('ALTER TABLE sala3d_whatsapp ADD UNIQUE KEY numero (numero)').catch(() => {});
     await pool.query('SELECT 1 FROM sala3d_salas LIMIT 1');
     await pool.query('SELECT 1 FROM sala3d_moedas LIMIT 1');
     console.log(`  Dados:         MySQL em ${DB_HOST}`);
@@ -411,15 +431,23 @@ async function jaPagou(conta) {
 }
 
 // WhatsApp para avisos de promoção: guardar (numero '' apaga) e a lista para o dono [{ conta, numero, criado }]
+// Um número fica em uma conta só (pedido de 2026-12-04: a mesma pessoa criava outra conta com o mesmo WhatsApp e
+// aparecia duas vezes na lista do dono): o número deixado agora sai da conta que tinha antes e fica nesta.
 async function salvarWhatsapp(conta, numero) {
   if (!pool) {
-    if (numero) whatsArq.mapa[conta] = { numero, criado: Date.now() };
-    else delete whatsArq.mapa[conta];
+    if (numero) {
+      for (const [c, v] of Object.entries(whatsArq.mapa)) if (c !== conta && v.numero === numero) delete whatsArq.mapa[c];
+      whatsArq.mapa[conta] = { numero, criado: Date.now() };
+    } else delete whatsArq.mapa[conta];
     whatsArq.salvar();
     return;
   }
-  if (numero) await pool.query('INSERT INTO sala3d_whatsapp (conta, numero) VALUES (?, ?) ON DUPLICATE KEY UPDATE numero = VALUES(numero)', [conta, numero]);
-  else await pool.query('DELETE FROM sala3d_whatsapp WHERE conta = ?', [conta]);
+  if (!numero) {
+    await pool.query('DELETE FROM sala3d_whatsapp WHERE conta = ?', [conta]);
+    return;
+  }
+  await pool.query('DELETE FROM sala3d_whatsapp WHERE numero = ? AND conta <> ?', [numero, conta]);
+  await pool.query('INSERT INTO sala3d_whatsapp (conta, numero) VALUES (?, ?) ON DUPLICATE KEY UPDATE numero = VALUES(numero)', [conta, numero]);
 }
 async function listarWhatsapp() {
   if (!pool) return Object.entries(whatsArq.mapa).map(([conta, v]) => ({ conta, numero: v.numero, criado: v.criado })).sort((a, b) => b.criado - a.criado);
@@ -488,6 +516,34 @@ async function lerFunil(desdeDia) {
   return linhas.map((l) => ({ ...l, quando: Number(l.quando) }));
 }
 
+// Tempo de cada conta na lan house: somar segundos ({ sala, conta, dia, maquina, vez, jogou, ultimo }) e ler as linhas
+// de uma sala desde um dia [{ conta, dia, maquina, vez, jogou, ultimo }]
+async function somarTempo(lista) {
+  if (!lista.length) return;
+  if (!pool) {
+    for (const t of lista) {
+      const k = `${t.sala}|${t.conta}|${t.dia}|${t.maquina}`;
+      const v = tempoArq.mapa[k] || { sala: t.sala, conta: t.conta, dia: t.dia, maquina: t.maquina, vez: 0, jogou: 0, ultimo: 0 };
+      v.vez += t.vez;
+      v.jogou += t.jogou;
+      v.ultimo = Math.max(v.ultimo, t.ultimo);
+      tempoArq.mapa[k] = v;
+    }
+    tempoArq.salvar();
+    return;
+  }
+  await pool.query(
+    `INSERT INTO sala3d_tempo (sala, conta, dia, maquina, vez_s, jogou_s, ultimo) VALUES ?
+     ON DUPLICATE KEY UPDATE vez_s = vez_s + VALUES(vez_s), jogou_s = jogou_s + VALUES(jogou_s), ultimo = GREATEST(ultimo, VALUES(ultimo))`,
+    [lista.map((t) => [t.sala, t.conta, t.dia, t.maquina, Math.round(t.vez), Math.round(t.jogou), t.ultimo])],
+  );
+}
+async function lerTempo(sala, desdeDia = '0000-00-00') {
+  if (!pool) return Object.values(tempoArq.mapa).filter((l) => l.sala === sala && l.dia >= desdeDia).map(({ sala: _s, ...l }) => ({ ...l }));
+  const [linhas] = await pool.query('SELECT conta, dia, maquina, vez_s, jogou_s, ultimo FROM sala3d_tempo WHERE sala = ? AND dia >= ?', [sala, desdeDia]);
+  return linhas.map((l) => ({ conta: l.conta, dia: l.dia, maquina: l.maquina, vez: l.vez_s, jogou: l.jogou_s, ultimo: Number(l.ultimo) }));
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -500,10 +556,11 @@ async function encerrar() {
   igArq.agora();
   horasArq.agora();
   funilArq.agora();
+  tempoArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, encerrar };

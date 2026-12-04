@@ -3104,6 +3104,9 @@ const jogoNoMeuPc = () => !desenharMesmoAssim && [...jogandoAqui.keys()].some(te
 // Eu jogo na tela de outra pessoa: { key, video }
 let jogandoLa = null;
 const diagJogo = new DiagJogo({ toast, contexto: () => ({ sala: state.room || null, nome: settings.name || null }), verRelatorio: () => false }); // sem aviso de relatório (pedido de 2026-11-27): ele vai para o servidor do mesmo jeito
+// o tempo jogado de verdade de cada conta na lan house (server.js contarTempoLan): a cada 30 s, se a imagem está
+// chegando e a página está na frente, avisa o servidor
+setInterval(() => { if (socket?.connected && diagJogo.jogandoAgora()) socket.emit('lan-jogando'); }, 30_000);
 
 // rapido: quem joga pediu menos atraso (opção "Menos atraso"): a tela vai para ela em 720p fixo
 function jogoAqui(key, deId, ligar, rapido = false) {

@@ -5068,7 +5068,10 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 /* ============================================================ lan house do dono (lan-admin.js) */
 #lan-dot { background: var(--warn); }
 .lanadm-card {
-  width: min(760px, 100%);
+  /* 90% da tela (pedido de 2026-12-03): mais área para trabalhar; altura fixa para as abas não pularem */
+  width: 90vw;
+  height: 90dvh;
+  max-height: 90dvh;
   grid-template-rows: auto auto 1fr;
   gap: 0;
   padding: 0;
@@ -5104,14 +5107,101 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 }
 .lanadm-abas button:hover { color: var(--text); }
 .lanadm-abas button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
-.lanadm-corpo { min-height: 0; overflow-y: auto; padding: 18px 20px 22px; }
+.lanadm-corpo { min-height: 0; overflow-y: auto; padding: 20px 24px 24px; container-type: inline-size; }
 .lanadm-corpo > section { display: grid; gap: 14px; align-content: start; animation: ep-entra 140ms ease both; }
 .lanadm-corpo > section[hidden] { display: none; }
 .lanadm-corpo h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14.5px; }
 
 /* números do topo da aba Agora */
-.lanadm-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.lanadm-stats > div { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); }
+.lanadm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.lanadm-stats > div {
+  --c: 255, 255, 255;
+  display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03);
+}
+.lanadm-stats > div.verde { --c: 110, 231, 200; }
+.lanadm-stats > div.amarelo { --c: 251, 191, 36; }
+.lanadm-stats > div.roxo { --c: 167, 139, 250; }
+.lanadm-stats > div:is(.verde, .amarelo, .roxo) { border-color: rgba(var(--c), 0.25); background: linear-gradient(180deg, rgba(var(--c), 0.08), rgba(var(--c), 0.02)); }
+.lanadm-stats > div:is(.verde, .amarelo, .roxo) b { color: rgb(var(--c)); }
+
+/* aba Agora em duas colunas: máquinas e linha do tempo à esquerda, listas para chamar à direita */
+.lanadm-agora { display: grid; gap: 16px; align-items: start; }
+.lanadm-principal, .lanadm-lado { display: grid; gap: 14px; align-content: start; min-width: 0; }
+@container (min-width: 980px) {
+  .lanadm-agora { grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr); }
+  .lanadm-lado { position: sticky; top: 0; max-height: calc(90dvh - 190px); overflow-y: auto; padding-right: 2px; }
+}
+.lanadm-testes-agora .lanadm-nome { display: grid; gap: 1px; }
+.lanadm-testes-agora .lanadm-nome small { color: var(--muted); font-size: 12px; }
+/* quem o dono já chamou no WhatsApp (lan-admin.js marcarChamado): a linha fica verde */
+.lanadm-lista li.chamado { background: rgba(110, 231, 200, 0.13); box-shadow: inset 3px 0 0 var(--accent); }
+.lanadm-lista li.chamado .lanadm-nome b { color: var(--accent); }
+.lanadm-lista li.chamado .ghost-btn { color: var(--muted); }
+.lanadm-chamou { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: rgba(110, 231, 200, 0.18); color: var(--accent); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.lanadm-lista.rola { max-height: 330px; overflow-y: auto; padding-right: 2px; }
+.lanadm-conta-n { margin-left: auto; padding: 1px 9px; border-radius: 99px; background: rgba(110, 231, 200, 0.14); color: var(--accent); font-size: 12px; }
+
+/* abas de formulário: formulário à esquerda, listas à direita (lan-admin.js colunas) */
+.lanadm-duas { display: grid; gap: 14px; align-items: start; }
+.lanadm-col { display: grid; gap: 14px; align-content: start; min-width: 0; }
+@container (min-width: 900px) {
+  .lanadm-duas { grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); gap: 24px; }
+  .lanadm-col-dir .lanadm-sub.largo { padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255, 255, 255, 0.025); }
+  .lanadm-col-dir { position: sticky; top: 0; }
+  [data-aba-corpo="ajustes"] { grid-template-columns: 1fr 1fr; align-items: start; }
+}
+@container (min-width: 1400px) {
+  [data-aba-corpo="ajustes"] { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* linha do tempo das máquinas (lan-admin.js htmlLinhaTempo) */
+.lanadm-lt { display: grid; gap: 8px; }
+.lanadm-lt-faixa { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 10px; }
+.lanadm-lt-faixa > .lanadm-tag { text-align: center; }
+.lanadm-lt-trilho {
+  position: relative; height: 34px; border-radius: 10px; overflow: hidden;
+  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px calc(100% / 12)), rgba(255, 255, 255, 0.04);
+}
+.lanadm-lt-trilho > i {
+  --c: 110, 231, 200;
+  position: absolute; top: 4px; bottom: 4px; display: flex; align-items: center; min-width: 3px; padding: 0 8px; overflow: hidden;
+  border-radius: 7px; border: 1px solid rgba(var(--c), 0.55); background: rgba(var(--c), 0.22); color: rgb(var(--c));
+  font-style: normal; font-size: 12px; font-weight: 700; white-space: nowrap; box-sizing: border-box;
+}
+.lanadm-lt-trilho > i > span { overflow: hidden; text-overflow: ellipsis; }
+.lanadm-lt-trilho > i.azul, .lanadm-lt-legenda .azul { --c: 96, 165, 250; }
+.lanadm-lt-trilho > i.roxo, .lanadm-lt-legenda .roxo { --c: 167, 139, 250; }
+.lanadm-lt-trilho > i.amarelo, .lanadm-lt-legenda .amarelo { --c: 251, 191, 36; }
+.lanadm-lt-agora { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff6b8b; box-shadow: 0 0 8px rgba(255, 107, 139, 0.7); }
+.lanadm-lt-trilho > i { cursor: default; transition: filter 120ms, box-shadow 120ms; }
+.lanadm-lt-trilho > i.foco { filter: brightness(1.35); box-shadow: 0 0 0 2px rgba(var(--c), 0.45); z-index: 1; }
+/* o cartão ao passar o mouse num horário (lan-admin.js mostrarDicaLt) */
+.lanadm-lt-dica {
+  --c: 110, 231, 200;
+  position: fixed; z-index: 60; display: grid; gap: 4px; min-width: 190px; max-width: 280px; padding: 10px 12px 11px;
+  border: 1px solid rgba(var(--c), 0.45); border-radius: 12px; pointer-events: none;
+  background: linear-gradient(180deg, rgba(var(--c), 0.12), rgba(var(--c), 0.03)), #12151c;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); color: var(--text); font-size: 13px; animation: ep-entra 110ms ease both;
+}
+.lanadm-lt-dica[hidden] { display: none; }
+.lanadm-lt-dica.azul { --c: 96, 165, 250; }
+.lanadm-lt-dica.roxo { --c: 167, 139, 250; }
+.lanadm-lt-dica.amarelo { --c: 251, 191, 36; }
+.lanadm-lt-dica header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.lanadm-lt-dica .lanadm-pill { --c: inherit; text-transform: capitalize; }
+.lanadm-lt-dica .quem { font-size: 15px; }
+.lanadm-lt-dica .hora { font-weight: 700; font-variant-numeric: tabular-nums; }
+.lanadm-lt-dica .hora small { margin-left: 4px; color: var(--muted); font-weight: 500; }
+.lanadm-lt-dica > span { display: inline-flex; align-items: center; gap: 5px; }
+.lanadm-lt-dica > small { color: var(--muted); }
+.lanadm-lt-dica .agora { color: rgb(var(--c)); }
+.lanadm-lt-marcas { position: relative; height: 14px; }
+.lanadm-lt-marcas span { position: absolute; transform: translateX(-50%); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.lanadm-lt-marcas span:first-child { transform: none; }
+.lanadm-lt-marcas span.fim { transform: translateX(-100%); }
+.lanadm-lt-legenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.lanadm-lt-legenda span { --c: 110, 231, 200; display: inline-flex; align-items: center; gap: 6px; }
+.lanadm-lt-legenda span::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: rgba(var(--c), 0.5); border: 1px solid rgb(var(--c)); }
 .lanadm-stats b { font-size: 24px; line-height: 1; letter-spacing: -0.02em; }
 .lanadm-stats b small { font-size: 14px; color: var(--muted); font-weight: 500; }
 .lanadm-stats span { font-size: 12px; color: var(--muted); }
@@ -5214,6 +5304,7 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .lanadm-funil { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .lanadm-funil > div { display: grid; gap: 6px; align-content: start; }
 .lanadm-funil li b small { margin-left: 4px; color: var(--muted); font-weight: 600; }
+.lanadm-funil li { background: linear-gradient(90deg, rgba(110, 231, 200, 0.13) var(--p, 0%), rgba(255, 255, 255, 0.04) var(--p, 0%)); }
 .lanadm-tag { flex: none; padding: 2px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.08); font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; }
 .lanadm-tag.ps5 { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
 .lanadm-tag.pc { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
@@ -5261,8 +5352,74 @@ p.lanadm-dica { margin: 0; }
 .lanadm-linha { display: flex; gap: 8px; }
 .lanadm-linha input { flex: 1; min-width: 0; height: 36px; font-size: 14px; }
 
+/* Jogadores: quem jogou mais tempo (lan-admin.js htmlJogadores) */
+.lanadm-jog-topo { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.lanadm-jog-per { width: 300px; grid-template-columns: repeat(3, 1fr); }
+.lanadm-jog-per button { height: 38px; font-size: 14px; }
+.lanadm-jog-topo .lanadm-dica { flex: 1; min-width: 260px; margin: 0; }
+.lanadm-jog { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lanadm-jog li { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); }
+.lanadm-jog-pos { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: var(--muted); font-weight: 800; font-variant-numeric: tabular-nums; }
+.lanadm-jog-pos.top1 { background: linear-gradient(135deg, #fde68a, #f59e0b); color: #1a1205; }
+.lanadm-jog-pos.top2 { background: linear-gradient(135deg, #e5e7eb, #9ca3af); color: #111; }
+.lanadm-jog-pos.top3 { background: linear-gradient(135deg, #fdba74, #c2410c); color: #1a0d05; }
+.lanadm-jog-info { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.lanadm-jog-linha { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.lanadm-jog-linha > b { font-size: 15.5px; }
+.lanadm-jog-linha > span:not(.lanadm-jog-pct) { color: var(--muted); font-size: 13.5px; }
+.lanadm-jog-linha > span b { color: var(--text); }
+.lanadm-jog-pct { margin-left: auto; padding: 2px 10px; border-radius: 99px; font-size: 12.5px; font-weight: 800; }
+.lanadm-jog-pct.verde { background: rgba(110, 231, 200, 0.15); color: var(--accent); }
+.lanadm-jog-pct.amarelo { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
+.lanadm-jog-pct.vermelho { background: rgba(242, 85, 90, 0.15); color: #ff8a8e; }
+.lanadm-jog-barra { position: relative; height: 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.05); }
+.lanadm-jog-barra i, .lanadm-jog-barra b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; }
+.lanadm-jog-barra i { width: var(--v); background: rgba(96, 165, 250, 0.3); }
+.lanadm-jog-barra b { width: var(--j); background: linear-gradient(90deg, #6ee7c8, #34d399); }
+.lanadm-jog-info > small { color: var(--muted); font-size: 12px; }
+
+/* Saves: cartão de cima com o liga/desliga e os 3 passos, depois save geral + combo lado a lado e o formulário */
+.lanadm-sav-topo { gap: 14px; padding: 18px; }
+.lanadm-sav-topo.ligado { border-color: rgba(110, 231, 200, 0.35); background: linear-gradient(180deg, rgba(110, 231, 200, 0.08), rgba(110, 231, 200, 0.015)); }
+.lanadm-sav-cab { display: flex; align-items: center; gap: 12px; }
+.lanadm-sav-cab .lanadm-nome { display: grid; gap: 2px; }
+.lanadm-sav-cab .lanadm-nome b { font-size: 16px; }
+.lanadm-sav-cab .lanadm-nome small { color: var(--muted); font-size: 12.5px; }
+.lanadm-sav-ic { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 13px; background: rgba(255, 255, 255, 0.07); color: var(--muted); }
+.lanadm-sav-topo.ligado .lanadm-sav-ic { background: linear-gradient(135deg, #6ee7c8, #a78bfa); color: #0b0d12; }
+.lanadm-sav-passos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lanadm-sav-passos li { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); font-size: 13px; line-height: 1.4; color: var(--muted); }
+.lanadm-sav-passos li span b { color: var(--text); }
+.lanadm-sav-passos li > b { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 99px; background: rgba(110, 231, 200, 0.16); color: var(--accent); font-size: 12px; }
+.lanadm-sav-topo .lanadm-dica { margin-top: 0; }
+.lanadm-sav-vivo { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); }
+.lanadm-sav-vivo .lanadm-nome { display: grid; gap: 2px; }
+.lanadm-sav-vivo .lanadm-nome small { color: var(--muted); }
+.lanadm-sav-giro { display: grid; place-items: center; color: var(--warn); }
+.lanadm-sav-giro:has(svg) svg { animation: spin 1.6s linear infinite; }
+.lanadm-sav-par { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; align-items: stretch; }
+.lanadm-sav-par .lanadm-bloco { align-content: start; }
+.lanadm-sav-carregar { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.lanadm-sav-opcao { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); cursor: pointer; font-size: 14px; font-weight: 600; }
+.lanadm-sav-novo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.lanadm-sav-novo label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.lanadm-sav-novo input {
+  height: 42px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; font-size: 15px; outline: none;
+}
+[data-aba-corpo="saves"] .lanadm-lista .lanadm-nome { display: grid; gap: 2px; }
+[data-aba-corpo="saves"] .lanadm-lista .lanadm-nome small { color: var(--muted); font-size: 12px; }
+.lanadm-sav-novo input { font-weight: 400; }
+.lanadm-sav-novo input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(110, 231, 200, 0.15); }
+.lanadm-sav-novo .primary { height: 42px; display: inline-flex; align-items: center; gap: 6px; padding: 0 18px; }
+.lanadm-sub > span .lanadm-conta-n { margin-left: 4px; font-style: normal; text-transform: none; letter-spacing: 0; }
 @media (max-width: 640px) {
-  .lanadm-card { max-height: calc(100dvh - 16px); }
+  .lanadm-sav-passos, .lanadm-sav-novo { grid-template-columns: 1fr; }
+  .lanadm-sav-cab .lanadm-pill { display: none; }
+}
+
+@media (max-width: 640px) {
+  .lanadm-card { width: 100%; height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); }
   .lanadm-head { padding: 14px 12px 10px 14px; gap: 10px; }
   .lanadm-logo { width: 38px; height: 38px; }
   .lanadm-liga > span { display: none; }

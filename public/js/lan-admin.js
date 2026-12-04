@@ -112,6 +112,15 @@ export class LanAdmin {
       if (e.target.name === 'teste-conta') { e.preventDefault(); this.acao('novo-teste', { conta: e.target.value }); }
       if (e.target.name === 'webhook') { e.preventDefault(); this.acao('webhook-salvar', {}); }
     });
+    // clicou em Chamar/Abrir do WhatsApp: a linha fica verde (marcarChamado); o link abre normalmente
+    this.$('.lanadm-corpo').addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-chamar]');
+      if (a) setTimeout(() => this.marcarChamado(a.dataset.chamar), 0);
+    });
+    // a dica da linha do tempo: um cartão que segue o horário embaixo do mouse
+    this.$('.lanadm-corpo').addEventListener('mouseover', (e) => this.mostrarDicaLt(e.target.closest('.lanadm-lt-trilho > i[data-lt-conta]')));
+    this.$('.lanadm-corpo').addEventListener('mouseleave', () => this.mostrarDicaLt(null));
+    this.$('.lanadm-corpo').addEventListener('scroll', () => this.mostrarDicaLt(null), { passive: true });
     // o que o dono escreveu no webhook e ainda não salvou não some quando o painel se redesenha
     this.$('.lanadm-corpo').addEventListener('input', (e) => {
       if (e.target.name === 'webhook') this.webhookRascunho = e.target.value;
@@ -140,6 +149,7 @@ export class LanAdmin {
 
   fechar() {
     this.el.hidden = true;
+    this.mostrarDicaLt(null);
     clearInterval(this.relogio);
     clearInterval(this.recarga);
     clearInterval(this.recargaSaves);
@@ -183,6 +193,7 @@ export class LanAdmin {
     this.painel = r;
     this.renderAba('agora');
     this.renderAba('agenda');
+    this.renderAba('jogadores');
     this.renderContas();
     this.renderEsperando();
     this.renderHorasMarcar();
@@ -209,7 +220,7 @@ export class LanAdmin {
   render() {
     this.renderTopo();
     this.irPara(this.aba);
-    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
+    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'jogadores', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
   }
 
   renderTopo() {
@@ -245,13 +256,35 @@ export class LanAdmin {
       this.renderContas();
       this.renderBanco();
     } else if (aba === 'agenda') s.innerHTML = this.htmlAgenda();
+    else if (aba === 'jogadores') s.innerHTML = this.htmlJogadores();
     else if (aba === 'saves') s.innerHTML = this.htmlSaves();
     else if (aba === 'ajustes') {
       s.innerHTML = this.htmlAjustes();
       this.renderTestes();
     }
+    if (aba !== 'agora' && aba !== 'ajustes') this.colunas(s);
     hydrateIcons(s);
     if (aba === 'agora') this.passarTempo();
+  }
+
+  // Com o modal grande (pedido de 2026-12-03: 90% da tela), as abas de formulário ficam em duas colunas: o que se
+  // preenche à esquerda e as listas (.lanadm-sub.largo) à direita; o .lanadm-cheio fica em cima, de ponta a ponta.
+  // Em tela estreita o CSS empilha as duas de novo. Os render* acham as caixas pelo id, então mover não atrapalha.
+  colunas(s) {
+    const filhos = [...s.children];
+    const dir = filhos.filter((c) => c.matches('.lanadm-sub.largo'));
+    if (!dir.length || dir.length === filhos.length) return;
+    const cheio = filhos.filter((c) => c.matches('.lanadm-cheio'));
+    const esq = filhos.filter((c) => !dir.includes(c) && !cheio.includes(c));
+    const grade = document.createElement('div');
+    grade.className = 'lanadm-duas';
+    const a = document.createElement('div'), b = document.createElement('div');
+    a.className = 'lanadm-col';
+    b.className = 'lanadm-col lanadm-col-dir';
+    a.append(...esq);
+    b.append(...dir);
+    grade.append(a, b);
+    s.append(grade);
   }
 
   // a lan house desligada: as abas de uso mostram como ligar
@@ -270,14 +303,139 @@ export class LanAdmin {
     const agora = this.agoraDe();
     const ocupadas = ORDEM.filter((m) => e[m]?.conta || e[m]?.teste).length;
     const naFila = ORDEM.reduce((n, m) => n + (e.fila?.[m]?.lista?.length || 0), 0);
-    const prox = (this.painel?.agenda || []).filter((a) => a.inicio > agora).length;
-    return `<div class="lanadm-stats">
-        <div><b>${ocupadas}<small>/2</small></b><span>máquinas em uso</span></div>
-        <div><b>${naFila}</b><span>na fila</span></div>
-        <div><b>${this.painel ? prox : '…'}</b><span>horários nas próximas 48 h</span></div>
+    const p = this.painel;
+    const prox = (p?.agenda || []).filter((a) => a.inicio > agora).length;
+    const n = (v) => (p ? v : '…');
+    const testesHoje = (p?.testes || []).filter((t) => diaDe(t.fim) === diaDe(agora)).length;
+    const testando = (p?.testes || []).filter((t) => t.correndo).length;
+    const pagaram = p?.funil?.hoje?.pagou;
+    return `<div class="lanadm-agora">
+      <div class="lanadm-principal">
+        <div class="lanadm-stats">
+          <div class="verde"><b>${ocupadas}<small>/2</small></b><span>máquinas em uso</span></div>
+          <div class="${naFila ? 'amarelo' : ''}"><b>${naFila}</b><span>na fila</span></div>
+          <div class="${p?.pagando?.length ? 'amarelo' : ''}"><b>${n(p?.pagando?.length || 0)}</b><span>pagando agora</span></div>
+          <div><b>${n(prox)}</b><span>horários em 48 h</span></div>
+          <div class="roxo"><b>${n(testesHoje)}${testando ? `<small> · ${testando} agora</small>` : ''}</b><span>testes grátis hoje</span></div>
+          <div class="${pagaram ? 'verde' : ''}"><b>${p?.funil ? pagaram || 0 : '—'}</b><span>pagaram hoje</span></div>
+        </div>
+        <div class="lanadm-maqs">${ORDEM.map((m) => this.htmlMaquina(m, e, agora)).join('')}</div>
+        ${p ? this.htmlLinhaTempo(24) : ''}
       </div>
-      <div class="lanadm-maqs">${ORDEM.map((m) => this.htmlMaquina(m, e, agora)).join('')}</div>
-      ${this.htmlFunil()}`;
+      <aside class="lanadm-lado">${this.htmlFunil()}${this.htmlTestesAgora()}</aside>
+    </div>`;
+  }
+
+  // A linha do tempo das próximas `horas` horas: uma faixa por máquina com os horários da agenda (pago, liberado,
+  // pacote, banco de horas), as horas marcadas embaixo e um risco no "agora".
+  htmlLinhaTempo(horas) {
+    const agora = this.agoraDe();
+    const H = 3600_000;
+    const ini = Math.floor(agora / H) * H; // a hora cheia de agora (Brasília é hora inteira de UTC)
+    const fim = ini + horas * H;
+    const pct = (ms) => ((Math.min(fim, Math.max(ini, ms)) - ini) / (fim - ini)) * 100;
+    const passo = horas > 24 ? 4 : 2;
+    const marcas = Array.from({ length: horas / passo + 1 }, (_, i) => ini + i * passo * H)
+      .map((ms, i, l) => `<span style="left:${pct(ms)}%"${i === l.length - 1 ? ' class="fim"' : ''}>${hora(ms).slice(0, 2)}h</span>`).join('');
+    const cor = (a) => (a.pacote ? 'roxo' : a.banco ? 'amarelo' : a.liberado ? 'azul' : 'verde');
+    const tipo = (a) => (a.marcada ? 'marcado' : a.liberado ? 'liberado' : a.pacote ? 'pacote' : a.banco ? 'banco de horas' : 'pago');
+    const faixas = ORDEM.map((m) => {
+      const blocos = (this.painel?.agenda || []).filter((a) => a.maquina === m && a.fim > ini && a.inicio < fim).map((a) => {
+        const l = pct(a.inicio), w = pct(a.fim) - l;
+        // a dica ao passar o mouse (mostrarDicaLt) lê estes data-*
+        return `<i class="${cor(a)}" style="left:${l}%;width:${w}%" data-lt-conta="${esc(a.conta)}" data-lt-m="${m}" data-lt-ini="${a.inicio}" data-lt-fim="${a.fim}" data-lt-tipo="${tipo(a)}" data-lt-cor="${cor(a)}" data-lt-jogo="${esc(a.jogoNome || '')}">${w > 3.5 ? `<span>${esc(a.conta)}</span>` : ''}</i>`;
+      }).join('');
+      return `<div class="lanadm-lt-faixa"><span class="lanadm-tag ${m}">${MAQ[m]}</span><div class="lanadm-lt-trilho">${blocos}<b class="lanadm-lt-agora" style="left:${pct(agora)}%"></b></div></div>`;
+    }).join('');
+    return `<div class="lanadm-bloco lanadm-cheio">
+      <h3>${icon('calendario', 16)} Próximas ${horas} h</h3>
+      <div class="lanadm-lt">${faixas}<div class="lanadm-lt-faixa"><span></span><div class="lanadm-lt-marcas">${marcas}</div></div></div>
+      <div class="lanadm-lt-legenda"><span class="verde">Pago</span><span class="azul">Liberado</span><span class="roxo">Pacote</span><span class="amarelo">Banco de horas</span></div>
+    </div>`;
+  }
+
+  // O cartão que aparece ao passar o mouse num horário da linha do tempo (pedido de 2026-12-03): quem, máquina,
+  // das x às y, quantas horas, o tipo e quanto falta para começar ou acabar. Fica no corpo da página (position:
+  // fixed) porque o trilho corta o que passa da borda.
+  mostrarDicaLt(bloco) {
+    if (!this.dicaLt) {
+      this.dicaLt = document.createElement('div');
+      this.dicaLt.className = 'lanadm-lt-dica';
+      this.dicaLt.hidden = true;
+      document.body.append(this.dicaLt);
+    }
+    const d = this.dicaLt;
+    for (const x of this.el.querySelectorAll('.lanadm-lt-trilho > i.foco')) if (x !== bloco) x.classList.remove('foco');
+    if (!bloco || !this.aberto || !bloco.getClientRects().length) { d.hidden = true; return; }
+    bloco.classList.add('foco');
+    const s = bloco.dataset;
+    const ini = Number(s.ltIni), fim = Number(s.ltFim), agora = this.agoraDe();
+    const dia = (ms) => (diaDe(ms) === diaDe(agora) ? 'hoje' : diaDe(ms) === diaDe(agora + 86400_000) ? 'amanhã' : new Date(ms).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: FUSO }));
+    const quando = ini <= agora && fim > agora ? `<b class="agora">Jogando agora</b> · acaba em ${falta(fim - agora)}`
+      : ini > agora ? `Começa em ${falta(ini - agora)}` : 'Já acabou';
+    d.className = `lanadm-lt-dica ${s.ltCor}`;
+    d.innerHTML = `<header><span class="lanadm-tag ${s.ltM}">${MAQ[s.ltM]}</span><span class="lanadm-pill ${s.ltCor}">${esc(s.ltTipo)}</span></header>
+      <b class="quem">${esc(s.ltConta)}</b>
+      <span class="hora">${hora(ini)} – ${hora(fim)} <small>${dia(ini)} · ${falta(fim - ini)}</small></span>
+      ${s.ltJogo ? `<span>${icon('pc', 13)} ${esc(s.ltJogo)}</span>` : ''}
+      <small>${quando}</small>`;
+    d.hidden = false;
+    // em cima do bloco, centrado no pedaço dele que aparece; sem espaço em cima, vai para baixo
+    const r = bloco.getBoundingClientRect();
+    const t = bloco.parentElement.getBoundingClientRect();
+    const meio = (Math.max(r.left, t.left) + Math.min(r.right, t.right)) / 2;
+    const w = d.offsetWidth, h = d.offsetHeight;
+    const x = Math.min(window.innerWidth - w - 8, Math.max(8, meio - w / 2));
+    const cima = r.top - h - 10;
+    d.style.left = `${x}px`;
+    d.style.top = `${cima >= 8 ? cima : r.bottom + 10}px`;
+  }
+
+  // Quem o dono já chamou no WhatsApp (pedido de 2026-12-04: "marque quem eu cliquei em chamar, pinte de verde"):
+  // { numero: quando } guardado neste navegador. Só vale se o clique foi depois do pedido (deixou o número de novo
+  // ou abriu outro pagamento depois: volta a aparecer sem a marca).
+  chamados() {
+    if (!this._chamados) {
+      try { this._chamados = JSON.parse(localStorage.getItem('lanadm-chamados') || '{}') || {}; } catch { this._chamados = {}; }
+    }
+    return this._chamados;
+  }
+  chamouEm(numero, desde = 0) {
+    const t = this.chamados()[numero] || 0;
+    return t > desde ? t : 0;
+  }
+  textoChamou(numero, desde) {
+    const t = this.chamouEm(numero, desde);
+    if (!t) return '';
+    const dia = diaDe(t) === diaDe(this.agoraDe()) ? '' : ` de ${new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })}`;
+    return ` <span class="lanadm-chamou">✓ chamado às ${hora(t)}${dia}</span>`;
+  }
+  botaoChamar(numero, href, desde, nome = 'Chamar') {
+    const ja = this.chamouEm(numero, desde);
+    return `<a class="ghost-btn small" data-chamar="${esc(numero)}" href="${href}" target="_blank" rel="noopener">${ja ? `${nome} de novo` : nome}</a>`;
+  }
+  marcarChamado(numero) {
+    const m = this.chamados();
+    m[numero] = Date.now();
+    // só os dos últimos 30 dias
+    for (const [n, t] of Object.entries(m)) if (Date.now() - t > 30 * 86400_000) delete m[n];
+    try { localStorage.setItem('lanadm-chamados', JSON.stringify(m)); } catch { /* sem espaço: fica só nesta visita */ }
+    this.renderAba('agora');
+    if (this.aba === 'ajustes') this.renderTestes();
+  }
+
+  // os testes grátis recentes na lateral da aba Agora (quem testou e não pagou é quem chamar)
+  htmlTestesAgora() {
+    const lista = this.painel?.testes || [];
+    if (!lista.length) return '';
+    const agora = this.agoraDe();
+    return `<div class="lanadm-bloco">
+      <h3>${icon('gamepad', 16)} Testes grátis recentes</h3>
+      <ul class="lanadm-lista rola lanadm-testes-agora">${lista.map((t) => `<li>
+        <span class="lanadm-nome"><b>${esc(t.conta)}</b>${t.instagram ? ` · IG: ${esc(t.instagram)}` : ''}<small>${t.correndo ? `testando agora · acaba ${hora(t.fim)}` : `${diaDe(t.fim) === diaDe(agora) ? 'hoje' : new Date(t.fim).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })} às ${hora(t.fim)}`}</small></span>
+        ${t.correndo ? '<span class="lanadm-pill roxo">Agora</span>' : `<button type="button" class="ghost-btn small" data-acao="novo-teste" data-conta="${esc(t.conta)}">Dar outro</button>`}
+      </li>`).join('')}</ul>
+    </div>`;
   }
 
   // O funil do /jogar e quem abriu o pagamento sem pagar (pedido de 2026-12-03: leads do anúncio chegando e poucos
@@ -287,20 +445,22 @@ export class LanAdmin {
     const rec = this.painel?.recuperar || [];
     if (!f && !rec.length && !(this.painel?.whatsapp || []).length) return '';
     const NOMES = { abriu: 'Abriu o /jogar', entrou: 'Entrou com o nome', imagem: 'A imagem chegou', teste: 'Começou o teste', 'fim-teste': 'Terminou o teste', aluguel: 'Abriu o aluguel', pagamento: 'Abriu o pagamento', pagou: 'Pagou' };
+    // cada linha com uma barra no fundo do tamanho da etapa (em relação à primeira)
     const linhas = (dados) => f.etapas.map((e, i) => {
       const n = dados[e] || 0;
       const antes = i ? dados[f.etapas[i - 1]] || 0 : 0;
+      const topo = dados[f.etapas[0]] || 0;
       const pct = i && antes ? ` <small>${Math.round((n / antes) * 100)}%</small>` : '';
-      return `<li><span class="lanadm-nome">${NOMES[e] || esc(e)}</span><b>${n}${pct}</b></li>`;
+      return `<li style="--p:${topo ? Math.round((n / topo) * 100) : 0}%"><span class="lanadm-nome">${NOMES[e] || esc(e)}</span><b>${n}${pct}</b></li>`;
     }).join('');
     const msg = (r) => encodeURIComponent(`Oi ${r.conta}! Aqui é da lan house do ${MAQ[r.maquina] || 'PS5'}. Vi que você começou a alugar e não terminou o pagamento. Deu algum problema? Posso te ajudar por aqui.`);
     // quem deixou o WhatsApp nas últimas 24 h (na entrada do /jogar ou no cartão da vez): chamar quando liberar
-    const avisar = (this.painel?.whatsapp || []).filter((w) => w.criado > this.agoraDe() - 86400_000).slice(0, 15);
+    const avisar = (this.painel?.whatsapp || []).filter((w) => w.criado > this.agoraDe() - 86400_000);
     const msgLivre = (w) => encodeURIComponent(`Oi ${w.conta}! O PS5 liberou: entre em ${location.origin}/jogar e jogue agora.`);
     return `${avisar.length ? `<div class="lanadm-bloco">
-        <h3>${icon('users', 16)} Pediram aviso no WhatsApp (24 h)</h3>
+        <h3>${icon('users', 16)} Pediram aviso no WhatsApp (24 h) <span class="lanadm-conta-n">${avisar.length}</span></h3>
         <small class="lanadm-dica">Quem deixou o número na entrada do /jogar ou esperando a vez. Chame quando a máquina liberar.</small>
-        <ul class="lanadm-lista">${avisar.map((w) => `<li><span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)} · ${hora(w.criado)}</span><a class="ghost-btn small" href="https://wa.me/55${esc(w.numero)}?text=${msgLivre(w)}" target="_blank" rel="noopener">Chamar</a></li>`).join('')}</ul>
+        <ul class="lanadm-lista rola">${avisar.map((w) => `<li${this.chamouEm(w.numero, w.criado) ? ' class="chamado"' : ''}><span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)} · ${hora(w.criado)}${this.textoChamou(w.numero, w.criado)}</span>${this.botaoChamar(w.numero, `https://wa.me/55${esc(w.numero)}?text=${msgLivre(w)}`, w.criado)}</li>`).join('')}</ul>
       </div>` : ''}
       ${f ? `<div class="lanadm-bloco">
         <h3>${icon('users', 16)} Funil do /jogar</h3>
@@ -310,9 +470,9 @@ export class LanAdmin {
       <div class="lanadm-bloco">
         <h3>${icon('moeda', 16)} Abriram o pagamento e não pagaram</h3>
         <small class="lanadm-dica">Dos últimos 3 dias, quem nunca pagou. Com o WhatsApp que a pessoa deixou, é só chamar.</small>
-        ${rec.length ? `<ul class="lanadm-lista">${rec.map((r) => `<li>
-          <span class="lanadm-nome"><b>${esc(r.conta)}</b> · ${MAQ[r.maquina] || ''} · ${new Date(r.quando).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: FUSO })}${r.numero ? ` · ${esc(r.numero)}` : ' · <em>sem WhatsApp</em>'}</span>
-          ${r.numero ? `<a class="ghost-btn small" href="https://wa.me/55${esc(r.numero)}?text=${msg(r)}" target="_blank" rel="noopener">Chamar</a>` : ''}
+        ${rec.length ? `<ul class="lanadm-lista">${rec.map((r) => `<li${r.numero && this.chamouEm(r.numero, r.quando) ? ' class="chamado"' : ''}>
+          <span class="lanadm-nome"><b>${esc(r.conta)}</b> · ${MAQ[r.maquina] || ''} · ${new Date(r.quando).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: FUSO })}${r.numero ? ` · ${esc(r.numero)}${this.textoChamou(r.numero, r.quando)}` : ' · <em>sem WhatsApp</em>'}</span>
+          ${r.numero ? this.botaoChamar(r.numero, `https://wa.me/55${esc(r.numero)}?text=${msg(r)}`, r.quando) : ''}
         </li>`).join('')}</ul>` : '<small class="lanadm-nada">Ninguém por enquanto.</small>'}
       </div>`;
   }
@@ -723,6 +883,51 @@ export class LanAdmin {
     </div>`;
   }
 
+  // ---------------------------------------------------------------- jogadores: quem jogou mais tempo
+  // Pedido de 2026-12-03 ("Rodrigo13111 6 h total, 4:30 jogadas realmente"): por conta, o tempo com a vez (pago,
+  // liberado, banco, teste) e, dentro dele, o jogado de verdade (imagem chegando e página aberta). Vem do 'lan-painel'
+  // (server.js tempoLan), contado desde que o servidor começou a anotar.
+  htmlJogadores() {
+    const t = this.painel?.tempo;
+    if (!this.painel) return '<small class="lanadm-nada">Carregando…</small>';
+    if (!t?.contas?.length) return `<div class="lanadm-vazio grande"><span class="lanadm-vazio-ic">${icon('users', 30)}</span><b>Ainda ninguém jogou desde que começou a contar</b><small>A cada 30 s o servidor anota quem está com a vez de cada máquina e se a pessoa está jogando de verdade (a imagem chegando e a página aberta). Assim que alguém jogar, aparece aqui.</small></div>`;
+    const per = this.perJog || 'tudo';
+    const k = { tudo: ['vez', 'jogou'], semana: ['vez7', 'jogou7'], hoje: ['vezHoje', 'jogouHoje'] }[per];
+    const lista = t.contas.filter((c) => c[k[0]] > 0).sort((a, b) => b[k[1]] - a[k[1]] || b[k[0]] - a[k[0]]);
+    const dur = (s) => {
+      const m = Math.round(s / 60);
+      if (m < 60) return `${m} min`;
+      return `${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, '0')}` : ''}`;
+    };
+    const totVez = lista.reduce((a, c) => a + c[k[0]], 0), totJog = lista.reduce((a, c) => a + c[k[1]], 0);
+    const maior = Math.max(1, ...lista.map((c) => c[k[0]]));
+    const pct = (j, v) => (v ? Math.round((j / v) * 100) : 0);
+    const desde = t.desde ? t.desde.split('-').reverse().slice(0, 2).join('/') : '';
+    const quando = (ms) => (ms ? `${diaDe(ms) === diaDe(this.agoraDe()) ? 'hoje' : new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO })} ${hora(ms)}` : '—');
+    const corPct = (p) => (p >= 75 ? 'verde' : p >= 45 ? 'amarelo' : 'vermelho');
+    return `<div class="lanadm-jog-topo">
+        <div class="lanadm-seg lanadm-jog-per">${[['tudo', 'Tudo'], ['semana', '7 dias'], ['hoje', 'Hoje']].map(([v, n]) => `<button type="button" data-acao="jog-per" data-per="${v}" aria-pressed="${per === v}">${n}</button>`).join('')}</div>
+        <small class="lanadm-dica">Contando desde ${desde}. <b>Com a vez</b>: o tempo que a máquina foi da pessoa (pago, liberado, banco de horas ou teste). <b>Jogou</b>: dentro disso, com a imagem chegando e a página aberta.</small>
+      </div>
+      <div class="lanadm-stats">
+        <div><b>${lista.length}</b><span>jogadores</span></div>
+        <div><b>${dur(totVez)}</b><span>com a vez</span></div>
+        <div class="verde"><b>${dur(totJog)}</b><span>jogadas de verdade</span></div>
+        <div class="${corPct(pct(totJog, totVez)) === 'verde' ? 'verde' : 'amarelo'}"><b>${pct(totJog, totVez)}%</b><span>aproveitado</span></div>
+      </div>
+      ${lista.length ? `<ol class="lanadm-jog">${lista.map((c, i) => {
+        const v = c[k[0]], j = c[k[1]], p = pct(j, v);
+        return `<li>
+          <span class="lanadm-jog-pos${i < 3 ? ` top${i + 1}` : ''}">${i + 1}</span>
+          <div class="lanadm-jog-info">
+            <div class="lanadm-jog-linha"><b>${esc(c.conta)}</b><span><b>${dur(j)}</b> jogadas de <b>${dur(v)}</b> com a vez</span><span class="lanadm-jog-pct ${corPct(p)}">${p}%</span></div>
+            <div class="lanadm-jog-barra" style="--v:${(v / maior) * 100}%;--j:${(j / maior) * 100}%" title="${dur(j)} jogadas de ${dur(v)}"><i></i><b></b></div>
+            <small>${per === 'tudo' ? `${c.ps5 ? `PS5 ${dur(c.ps5)}` : ''}${c.ps5 && c.pc ? ' · ' : ''}${c.pc ? `PC ${dur(c.pc)}` : ''} · ${c.dias} dia${c.dias > 1 ? 's' : ''} · ` : ''}última vez ${quando(c.ultimo)}</small>
+          </div>
+        </li>`;
+      }).join('')}</ol>` : '<small class="lanadm-nada">Ninguém jogou nesse período.</small>'}`;
+  }
+
   // ---------------------------------------------------------------- saves do combo do GTA 6 (saves-lan.js)
   // Na virada da vez do PS5 o PC da casa salva o jogo de quem sai por cima do save dele e carrega o de quem
   // chega (ou o geral). Aqui o dono marca o save geral, quem tem save (e a data) e vê o que aconteceu.
@@ -745,43 +950,60 @@ export class LanAdmin {
         </li>`).join('')}</ul>`
       : '<small class="lanadm-nada">Ninguém ainda. Ponha abaixo quem já tem save, com a data e a hora que aparecem na lista do jogo.</small>';
     const hist = v.historico.length
-      ? `<ul class="lanadm-lista">${v.historico.map((h) => `<li><span class="lanadm-nome"><b>${esc(h.conta || 'PS5')}</b> ${esc(h.acao || '')}${h.para ? ` <b>${esc(h.para)}</b>` : ''}${h.de ? ` <small>(antes ${esc(h.de)})</small>` : ''}${h.erro ? ` <small class="lanadm-erro">${esc(h.erro)}</small>` : ''}<small>${quando(h.em)}</small></span></li>`).join('')}</ul>`
+      ? `<ul class="lanadm-lista">${v.historico.map((h) => `<li><span class="lanadm-nome"><span><b>${esc(h.conta || 'PS5')}</b> ${esc(h.acao || '')}${h.para ? ` <b>${esc(h.para)}</b>` : ''}${h.de ? ` (antes ${esc(h.de)})` : ''}</span>${h.erro ? `<small class="lanadm-erro">${esc(h.erro)}</small>` : ''}<small>${quando(h.em)}</small></span></li>`).join('')}</ul>`
       : '<small class="lanadm-nada">Nada ainda.</small>';
-    const andando = v.andando ? `<p class="lanadm-explica">${icon('sync', 14)} Trocando o save agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}.<br><b>${esc(v.andando.passo)}</b></p>
-      <div class="lanadm-acoes"><button type="button" class="secondary perigo" data-acao="sav-parar">Parar a troca</button></div>` : v.naFila ? `<p class="lanadm-explica">${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa.</p>` : '';
-    return `<div class="lanadm-form">
-      <p class="lanadm-dica">No fim da vez de quem tem save, o PC da casa salva o jogo dele por cima do save dele (em missão, abandona a missão antes) e guarda a data nova. Depois carrega o save de quem chega, ou o <b>save geral</b> se a pessoa não tem save ou não tem ninguém no próximo horário. O controle fica parado uns 40 s a 1 min durante a troca. Precisa do PS5 direto no ar neste PC.</p>
-      <div class="lanadm-acoes">
-        <button type="button" class="${v.ligado ? 'secondary' : 'primary'}" data-acao="sav-ligar">${v.ligado ? 'Desligar a troca automática' : `${icon('play', 16)} Ligar a troca automática`}</button>
+    // a troca andando agora (ou esperando o PC da casa) aparece dentro do cartão de cima
+    const andando = v.andando ? `<div class="lanadm-sav-vivo">
+        <span class="lanadm-sav-giro">${icon('sync', 16)}</span>
+        <span class="lanadm-nome"><b>Trocando agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}</b><small>${esc(v.andando.passo)}</small></span>
+        <button type="button" class="secondary small perigo" data-acao="sav-parar">Parar a troca</button>
+      </div>` : v.naFila ? `<div class="lanadm-sav-vivo"><span class="lanadm-sav-giro">${icon('relogio', 16)}</span><span class="lanadm-nome"><b>${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa</b></span></div>` : '';
+    return `<div class="lanadm-bloco lanadm-sav-topo${v.ligado ? ' ligado' : ''}">
+        <div class="lanadm-sav-cab">
+          <span class="lanadm-sav-ic">${icon('console', 22)}</span>
+          <div class="lanadm-nome"><b>Troca automática de saves</b><small>Cada cliente do combo continua de onde parou no GTA 6</small></div>
+          <span class="lanadm-pill ${v.ligado ? 'verde' : 'cinza'}">${v.ligado ? 'Ligada' : 'Desligada'}</span>
+          <input type="checkbox" class="switch" data-acao="sav-ligar" aria-label="Troca automática de saves"${v.ligado ? ' checked' : ''}>
+        </div>
+        <ol class="lanadm-sav-passos">
+          <li><b>1</b><span>Acabou a vez: o PC da casa <b>salva o jogo</b> de quem sai por cima do save dele (em missão, abandona antes)</span></li>
+          <li><b>2</b><span>Carrega o <b>save de quem chega</b></span></li>
+          <li><b>3</b><span>Sem save ou sem ninguém no próximo horário: carrega o <b>save geral</b></span></li>
+        </ol>
+        <small class="lanadm-dica">O controle fica parado uns 40 s a 1 min durante a troca. Precisa do PS5 direto no ar neste PC.</small>
+        ${andando}
       </div>
-      ${andando}
-      <div class="lanadm-campo">
-        <label for="lanadm-sav-geral">Save geral (data e hora como na lista do jogo)</label>
-        <input id="lanadm-sav-geral" name="sav-geral" maxlength="14" autocomplete="off" spellcheck="false" placeholder="29/11/26 16:09" value="${esc(v.geral || '')}">
+      <div class="lanadm-sav-par">
+        <div class="lanadm-bloco">
+          <h3>${icon('relogio', 16)} Save geral</h3>
+          <small class="lanadm-dica">O que entra quando ninguém tem save. Data e hora como aparecem na lista do jogo.</small>
+          <div class="lanadm-linha">
+            <input id="lanadm-sav-geral" name="sav-geral" maxlength="14" autocomplete="off" spellcheck="false" placeholder="29/11/26 16:09" value="${esc(v.geral || '')}" aria-label="Save geral">
+            <button type="button" class="secondary small" data-acao="sav-geral">Guardar</button>
+          </div>
+          <button type="button" class="ghost-btn small lanadm-sav-carregar" data-acao="sav-carregar-geral"${v.geral ? '' : ' disabled'}>${icon('play', 14)} Carregar o geral agora</button>
+        </div>
+        <div class="lanadm-bloco">
+          <h3>${icon('moeda', 16)} Combo do GTA 6</h3>
+          <small class="lanadm-dica">Quem comprou o combo (ou ganhou 60 h de uma vez) entra sozinho na lista, com save novo.</small>
+          <label class="lanadm-sav-opcao">
+            <span>Pôr na lista sozinho</span>
+            <input type="checkbox" class="switch" data-acao="sav-combo"${v.combo ? ' checked' : ''}>
+          </label>
+        </div>
       </div>
-      <div class="lanadm-acoes">
-        <button type="button" class="secondary" data-acao="sav-geral">Guardar o geral</button>
-        <button type="button" class="secondary" data-acao="sav-carregar-geral"${v.geral ? '' : ' disabled'}>Carregar o geral agora</button>
+      <div class="lanadm-bloco">
+        <h3>${icon('mais', 16)} Pôr ou editar o save de uma conta</h3>
+        <small class="lanadm-dica">Deixe a data vazia para cliente novo: no fim da 1ª vez o jogo vai num espaço vazio.</small>
+        <div class="lanadm-sav-novo">
+          <label>Conta<input id="lanadm-sav-conta" name="sav-conta" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta"></label>
+          <label>Data e hora do save<input id="lanadm-sav-data" name="sav-data" maxlength="14" autocomplete="off" spellcheck="false" placeholder="30/11/26 18:43"></label>
+          <button type="button" class="primary" data-acao="sav-guardar">${icon('mais', 16)} Guardar</button>
+        </div>
       </div>
-      <div class="lanadm-campo">
-        <span class="lanadm-rot">Quem comprou o combo (ou ganhou 60 h de uma vez)</span>
-        <div class="lanadm-chips"><button type="button" data-acao="sav-combo" aria-pressed="${v.combo}">Entra sozinho com save novo</button></div>
-      </div>
-    </div>
     <div class="lanadm-sub largo">
-      <span>${icon('users', 14)} Quem tem save</span>
+      <span>${icon('users', 14)} Quem tem save${v.contas.length ? ` <i class="lanadm-conta-n">${v.contas.length}</i>` : ''}</span>
       ${contas}
-    </div>
-    <div class="lanadm-form">
-      <div class="lanadm-campo">
-        <label for="lanadm-sav-conta">Conta</label>
-        <input id="lanadm-sav-conta" name="sav-conta" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta">
-      </div>
-      <div class="lanadm-campo">
-        <label for="lanadm-sav-data">Data e hora do save (vazio: cliente novo)</label>
-        <input id="lanadm-sav-data" name="sav-data" maxlength="14" autocomplete="off" spellcheck="false" placeholder="30/11/26 18:43">
-      </div>
-      <div class="lanadm-acoes"><button type="button" class="primary" data-acao="sav-guardar">${icon('mais', 16)} Guardar save</button></div>
     </div>
     <div class="lanadm-sub largo">
       <span>${icon('relogio', 14)} Últimas trocas</span>
@@ -911,14 +1133,14 @@ export class LanAdmin {
         <span class="lanadm-hora">${hora(a.inicio)}<small>${hora(a.fim)}</small></span>
         <span class="lanadm-tag ${a.maquina}">${MAQ[a.maquina]}</span>
         <span class="lanadm-nome"><b>${esc(a.conta)}</b>${a.jogoNome ? `<small>${esc(a.jogoNome)}</small>` : ''}</span>
-        <span class="lanadm-pill ${a.liberado ? 'azul' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : a.pacote ? 'Pacote' : a.banco ? 'Banco de horas' : 'Pago'}</span>
+        <span class="lanadm-pill ${a.liberado ? 'azul' : a.pacote ? 'roxo' : a.banco ? 'amarelo' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : a.pacote ? 'Pacote' : a.banco ? 'Banco de horas' : 'Pago'}</span>
         ${a.marcada && a.ids?.length ? `<button type="button" class="ghost-btn small" data-acao="desmarcar" data-ids="${esc(a.ids.join(','))}">Desmarcar</button>` : ''}
       </li>`;
     }
     if (diaAtual) html += '</ul>';
     const pagando = this.painel.pagando || [];
     if (pagando.length) html += `<div class="lanadm-aviso">${icon('moeda', 14)} No pagamento agora: ${pagando.map((p) => `<b>${esc(p.conta)}</b> (${MAQ[p.maquina]}, ${hora(p.inicio)})`).join(', ')}</div>`;
-    return `${html}<div class="lanadm-sub largo"><span>${icon('link', 14)} Página de aluguel</span>${atalhos}</div>`;
+    return `${this.htmlLinhaTempo(48)}${html}<div class="lanadm-sub largo"><span>${icon('link', 14)} Página de aluguel</span>${atalhos}</div>`;
   }
 
   htmlAjustes() {
@@ -997,9 +1219,9 @@ export class LanAdmin {
     if (!whats) return;
     const nums = this.painel?.whatsapp || [];
     whats.innerHTML = nums.length
-      ? `<ul class="lanadm-lista">${nums.map((w) => `<li>
-          <span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)}</span>
-          <a class="ghost-btn small" href="https://wa.me/55${esc(w.numero)}" target="_blank" rel="noopener">Abrir</a>
+      ? `<ul class="lanadm-lista">${nums.map((w) => `<li${this.chamouEm(w.numero, w.criado) ? ' class="chamado"' : ''}>
+          <span class="lanadm-nome"><b>${esc(w.conta)}</b> · ${esc(w.numero)}${this.textoChamou(w.numero, w.criado)}</span>
+          ${this.botaoChamar(w.numero, `https://wa.me/55${esc(w.numero)}`, w.criado, 'Abrir')}
         </li>`).join('')}</ul>`
       : `<small class="lanadm-nada">${this.painel ? 'Ninguém deixou ainda.' : 'Carregando…'}</small>`;
   }
@@ -1019,6 +1241,10 @@ export class LanAdmin {
   async acao(a, d) {
     if (a === 'ligar') return this.ligar(true);
     if (a.startsWith('sav-')) return this.acaoSaves(a, d);
+    if (a === 'jog-per') {
+      this.perJog = d.per;
+      return this.renderAba('jogadores');
+    }
     if (a === 'lib-maquina') {
       this.lib.maquina = d.m;
       for (const b of this.el.querySelectorAll('[data-acao="lib-maquina"]')) b.setAttribute('aria-pressed', String(b.dataset.m === d.m));

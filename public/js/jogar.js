@@ -1550,6 +1550,9 @@ const avisoSite = new AvisoDoSite({ raiz: $('#aviso-site'), controle, responder:
 
 // o aviso do relatório só para o dono da sala (o passe de dono que a sala guardou neste aparelho)
 const diagJogo = new DiagJogo({ toast, contexto: () => ({ sala: SALA, nome: conta ? `${conta.nome} (jogar)` : null }), verRelatorio: () => false }); // sem aviso de relatório no /jogar: ele vai para o servidor (banco) do mesmo jeito
+// o tempo jogado de verdade de cada conta na lan house (server.js contarTempoLan): a cada 30 s, se a imagem está
+// chegando e a página está na frente, avisa o servidor
+setInterval(() => { if (socket?.connected && diagJogo.jogandoAgora()) socket.emit('lan-jogando'); }, 30_000);
 let jogandoLa = null; // { key, video, cursorLivre, ps5 }
 const avisos = new Map();
 const tremores = { n: 0, como: {}, primeiro: false, desde: 0 };

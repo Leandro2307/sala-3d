@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#120a22">
 <title>Sala 3D · Jogar</title>
 <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
@@ -427,6 +427,10 @@
   body.touch .vc-whats { margin-top: 6px; }
   body.touch .vc-whats input, body.touch .vc-whats button { height: 32px; font-size: 13px; }
   @media (max-height: 520px) { #jg-vez-card { padding: 10px 14px 12px; } #jg-vez-card .vc-topo, #jg-vez-card .vc-dica { display: none; } #jg-vez-card .vc-meio { margin-top: 0; } }
+  /* celular: dois toques não dão zoom e segurar/tocar um botão não seleciona texto (iPhone) */
+  html, body { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  body :is(input, textarea, select, [contenteditable="true"]) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 </style>
 </head>
 <body>
@@ -606,6 +610,16 @@
 
 <div id="reconnecting" hidden><div class="spinner"></div>Reconectando…</div>
 
+<script>
+  // iPhone ignora o user-scalable=no: barra a pinça (o zoom de dois toques sai com o touch-action do CSS), menos em campos de texto
+  (() => {
+    const campo = (el) => el && el.closest && el.closest('input, textarea, select, [contenteditable="true"]');
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+    document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+    document.addEventListener('dblclick', (e) => { if (!campo(e.target)) e.preventDefault(); }, { passive: false });
+    document.addEventListener('selectstart', (e) => { if (!campo(e.target)) e.preventDefault(); });
+  })();
+</script>
 <script src="/socket.io/socket.io.js" defer></script>
 <script type="module" src="/js/jogar.js"></script>
 </body>
