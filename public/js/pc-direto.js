@@ -278,7 +278,8 @@ export class PcDireto {
     try { return await this.ligarSozinho(volta); } finally { this.paraJogo = false; }
   }
 
-  async ligarSozinho({ nome = null, qps = QPS_JOGO }) {
+  // principal: a Tela 1 (o monitor principal do Windows), pedida de longe pelo painel Empresa
+  async ligarSozinho({ nome = null, qps = QPS_JOGO, principal = false }) {
     if (!temPcDireto()) return { erro: 'este navegador não decodifica vídeo pela página (WebCodecs)' };
     if (!(await this.ligarPonte())) return { erro: this.erro || 'a ponte do PC não abriu' };
     this.monitores = [];
@@ -286,7 +287,9 @@ export class PcDireto {
     this.mandar({ tipo: 'monitores' });
     await esperar(() => this.monitores.length && this.nvenc != null, 6000);
     if (this.nvenc === false) return { erro: ERROS[this.erroNvenc] || ERROS['sem-nvenc'] };
-    const mon = nome ? this.monitores.find((x) => x.nome === nome) : this.monitorDoJogo();
+    const mon = nome ? this.monitores.find((x) => x.nome === nome)
+      : principal ? this.monitores.find((x) => x.principal) || this.monitores.find((x) => /^screen:0:/.test(x.rotulo || '')) || this.monitores[0]
+      : this.monitorDoJogo();
     if (!mon) return { erro: nome ? 'o monitor que estava no ar não está mais ligado' : 'a ponte não achou nenhum monitor' };
     const c = this.conectado;
     const certa = () => this.noAr && this.conectado && this.conectado.monitor === mon.i && Number(this.conectado.qps) === qps;

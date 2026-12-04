@@ -2871,6 +2871,28 @@ function attachSockets(io) {
       }
       r({ ok: true });
     });
+    // O "Agora" do PS5 direto (repouso, volume, dublagem, PS/Create/Options travados, Lossless para todos)
+    // de longe: o dono pede o estado (sem acao) ou uma ação; o PC liberado faz e devolve o estado novo.
+    socket.on('hub-ps5', async (msg, ack) => {
+      const r = typeof ack === 'function' ? ack : () => {};
+      if (!user) return r({ ok: false, erro: 'fora' });
+      if (!dono) return r({ ok: false, erro: 'dono' });
+      const m = obj(msg);
+      const nick = cleanText(m.nick, 20).toLowerCase();
+      const acao = typeof m.acao === 'string' && /^[a-z-]{1,20}$/.test(m.acao) ? m.acao : null;
+      const valor = Number.isFinite(Number(m.valor)) ? Number(m.valor) : null;
+      if (!nick) return r({ ok: false, erro: 'pedido' });
+      const alvo = (await io.in(room.id).fetchSockets()).find((s) => s.data.tela
+        && room.users.get(s.id)?.name.toLowerCase() === nick);
+      if (!alvo) return r({ ok: false, erro: 'ninguem' });
+      try {
+        const [resp] = await io.to(alvo.id).timeout(acao === 'ls-todos' ? 60_000 : 10_000)
+          .emitWithAck('hub-ps5', { acao, valor, de: user.name });
+        r({ ok: true, ...obj(resp) });
+      } catch {
+        r({ ok: false, erro: 'sem-resposta' });
+      }
+    });
 
     // ------------------------------------------------------------ foto do rosto
     socket.on('photo', (dataUrl) => {

@@ -1248,6 +1248,59 @@ export class Ps5Nativo {
     return this.fonte ? { ...this.fonte.stats(), conectado: this.conectado, ponte: this.versaoPonte ?? null } : null;
   }
 
+  // ---------------------------------------------------------------- de longe (painel Empresa)
+  // As ações do "Agora" que valem tanto no clique aqui quanto pedidas de outro aparelho pelo dono
+  // (main.js, "PC da casa a distância"). Ficam de fora as que precisam de alguém na frente deste PC:
+  // o "Som do PC" (seletor do Chrome) e o "Jogar com o Lossless" (tela cheia aqui).
+  static ACOES_REMOTAS = ['dormir', 'dublagem', 'som-pc-abafar', 'ps-travar', 'ps-apertar', 'menu-travar', 'create-apertar', 'options-apertar', 'ls-todos', 'volume'];
+
+  // devolve um texto de erro, ou null
+  async acaoRemota(acao, valor) {
+    const noAr = this.noAr && this.key;
+    if (!Ps5Nativo.ACOES_REMOTAS.includes(acao)) return 'ação desconhecida';
+    if (!noAr) return 'o PS5 direto não está no ar';
+    const precisaConexao = ['dormir', 'ps-apertar', 'create-apertar', 'options-apertar'];
+    if (precisaConexao.includes(acao) && !this.conectado) return 'o PS5 ainda está conectando';
+    try {
+      if (acao === 'dormir') this.dormir();
+      else if (acao === 'dublagem') { if (!this.dublagem) return 'a dublagem não existe neste PC'; this.dublagem.alternar(); }
+      else if (acao === 'som-pc-abafar') this.somPc?.alternarAbafar();
+      else if (acao === 'ps-travar') { this.opcoes.psTravado = !this.opcoes.psTravado; this.guardarOpcoes(); }
+      else if (acao === 'ps-apertar') this.apertarPs();
+      else if (acao === 'menu-travar') { this.opcoes.menuTravado = !this.opcoes.menuTravado; this.guardarOpcoes(); }
+      else if (acao === 'create-apertar') this.apertarPs(BIT_CREATE);
+      else if (acao === 'options-apertar') { this.donoMenu = true; this.apertarPs(BIT_OPTIONS); }
+      else if (acao === 'ls-todos') { if (!this.losslessTodos) return 'o Lossless não existe neste PC'; await this.losslessTodos.alternar(); }
+      else if (acao === 'volume') this.volume?.set(Math.max(0, Math.min(100, Number(valor) || 0)));
+      return null;
+    } finally {
+      this.render();
+    }
+  }
+
+  // o que o painel do dono mostra (o mesmo "Agora" daqui, sem os campos)
+  estadoRemoto() {
+    const noAr = !!(this.noAr || (this.fase && this.fase !== 'parado'));
+    if (!noAr) return { noAr: false };
+    const c = this.conectado;
+    const dub = this.dublagem;
+    const somPcOn = !!this.somPc?.ligado();
+    return {
+      noAr: true,
+      naSala: !!this.key,
+      fase: FASES[this.fase] ?? this.fase ?? null,
+      jogando: this.fase === 'jogando',
+      conectado: !!c,
+      resolucao: c ? `${this.fonte?.cfg ? `${this.fonte.cfg.w}×${this.fonte.cfg.h}` : `${c.largura}×${c.altura}`} · ${c.qps} qps · ${Math.round(c.kbps / 100) / 10} Mbps · ${c.codec === 'h265' ? 'H.265' : 'H.264'}` : '',
+      volume: this.volume ? this.volume.get() : null,
+      dublagem: dub ? { ligada: !!dub.ligada(), estado: dub.estado(), resumo: dub.resumo() || '' } : null,
+      somPc: this.somPc ? { ligado: somPcOn, abafar: !!this.somPc.abafar() } : null,
+      psTravado: !!this.opcoes.psTravado,
+      menuTravado: !!this.opcoes.menuTravado,
+      lossless: this.losslessTodos ? !!this.losslessTodos.ligado() : null,
+    };
+  }
+
   // ---------------------------------------------------------------- painel
   montar() {
     if (this.raiz) return;
@@ -1273,9 +1326,9 @@ export class Ps5Nativo {
       if (!b || b.disabled) return;
       const acao = b.dataset.p5;
       const id = b.dataset.id;
+      if (Ps5Nativo.ACOES_REMOTAS.includes(acao)) return void this.acaoRemota(acao);
       if (acao === 'jogar') this.jogar(id);
       else if (acao === 'parar') { this.aoParar?.(); this.parar(); }
-      else if (acao === 'dormir') this.dormir();
       else if (acao === 'procurar') { this.procurando = true; this.mandar({ tipo: 'descobrir' }); this.render(); }
       else if (acao === 'importar') this.mandar({ tipo: 'importar' });
       else if (acao === 'esquecer' && confirm('Esquecer este PS5 aqui? Para usar de novo, registre outra vez (ou traga do chiaki-ng).')) this.mandar({ tipo: 'esquecer', id });
@@ -1283,15 +1336,7 @@ export class Ps5Nativo {
       else if (acao === 'registrar') this.registrar();
       else if (acao === 'tentar') this.abrir();
       else if (acao === 'ls-jogar') { this.fechar(); this.jogarComLossless?.(this.key); }
-      else if (acao === 'dublagem') { this.dublagem?.alternar(); this.render(); }
       else if (acao === 'som-pc') Promise.resolve(this.somPc?.alternar()).finally(() => this.render());
-      else if (acao === 'som-pc-abafar') { this.somPc?.alternarAbafar(); this.render(); }
-      else if (acao === 'ps-travar') { this.opcoes.psTravado = !this.opcoes.psTravado; this.guardarOpcoes(); this.render(); }
-      else if (acao === 'ps-apertar') this.apertarPs();
-      else if (acao === 'menu-travar') { this.opcoes.menuTravado = !this.opcoes.menuTravado; this.guardarOpcoes(); this.render(); }
-      else if (acao === 'create-apertar') this.apertarPs(BIT_CREATE);
-      else if (acao === 'options-apertar') { this.donoMenu = true; this.apertarPs(BIT_OPTIONS); }
-      else if (acao === 'ls-todos') Promise.resolve(this.losslessTodos?.alternar()).finally(() => this.render());
     });
     // o volume muda enquanto arrasta (sem desenhar a janela de novo, que soltaria o controle)
     this.raiz.addEventListener('pointerdown', (e) => {

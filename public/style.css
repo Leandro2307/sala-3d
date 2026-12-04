@@ -1726,6 +1726,14 @@ body.touch #cam-preview { right: auto; left: 12px; bottom: auto; top: calc(108px
 .remoto-acoes { display: flex; gap: 6px; flex: none; }
 .remoto-acoes button:disabled { opacity: 0.55; cursor: progress; }
 #remoto-status { display: block; min-height: 1.3em; }
+.remoto-ps5 { display: grid; gap: 8px; margin: 0 0 8px; padding: 10px; border: 1px solid rgba(96, 165, 250, 0.35); border-radius: 14px; background: rgba(96, 165, 250, 0.05); }
+.remoto-ps5-tit { margin: 0 0 2px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.remoto-ps5 .remoto-acoes { flex-wrap: wrap; justify-content: flex-end; }
+.remoto-pil { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: 1px; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
+.remoto-pil::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.remoto-vol { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.remoto-vol input { flex: 1; accent-color: #60a5fa; }
+.remoto-vol output { min-width: 3.2em; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) { .remoto-linha { flex-wrap: wrap; } .remoto-acoes { width: 100%; justify-content: flex-end; } }
 
 /* ------------------------------------------------------------ vídeo do guia (guia-video.js) */

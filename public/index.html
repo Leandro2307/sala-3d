@@ -777,10 +777,12 @@
             <p class="hint">Daqui, de qualquer aparelho, você põe no ar a tela do PC que fica na casa (o liberado com <code>/tela liberar</code>). Vale na hora, sem o “Salvar para todos”.</p>
             <label class="field"><span>PC</span><select id="remoto-pc"><option value="">Procurando…</option></select></label>
             <div class="remoto-linhas">
-      <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="monitores" data-size="16"></i></span><span><b>Tela 1</b><small>Tela inteira, com áudio e controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="tela" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="tela" data-acao="parar">Parar</button></span></div>
+      <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="monitores" data-size="16"></i></span><span><b>Tela 1</b><small>O monitor principal pela placa, com áudio e controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="tela" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="tela" data-acao="parar">Parar</button></span></div>
       <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="pc" data-size="16"></i></span><span><b>PC direto</b><small>Pela placa de vídeo, 60 qps, com controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="pc" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="pc" data-acao="parar">Parar</button></span></div>
       <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="gamepad" data-size="16"></i></span><span><b>PS5 direto</b><small>Acorda o PS5 e põe na sala</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="ps5" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="ps5" data-acao="parar">Parar</button></span></div>
             </div>
+            <!-- o "Agora" do PS5 direto do PC escolhido, quando ele está no ar (ver renderRemotoPs5 no main.js) -->
+            <div class="remoto-ps5" id="remoto-ps5" hidden></div>
             <small class="hint" id="remoto-noar"></small>
             <small class="hint" id="remoto-status" role="status"></small>
           </div>

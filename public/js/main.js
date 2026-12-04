@@ -1785,6 +1785,16 @@ function bindSocket() {
   socket.on('hub-mudou', () => pcJogos.mudou());
   // PC da casa a distância: o dono pediu daqui a Tela 1, o PC direto ou o PS5 direto (ver pedidoRemoto)
   socket.on('hub-remoto', (m) => pedidoRemoto(m || {}).catch((err) => socket.emit('tela-resposta', { ok: false, jogo: true, texto: String(err?.message || err) })));
+  // o "Agora" do PS5 direto pedido de longe: faz a ação (se houver) e devolve o estado
+  socket.on('hub-ps5', async (m, ack) => {
+    if (typeof ack !== 'function' || !telaLiberadaAqui()) return;
+    let falha = null;
+    if (m?.acao) {
+      try { falha = await ps5Nativo.acaoRemota(String(m.acao), m.valor); } catch (err) { falha = String(err?.message || err); }
+      if (!falha && m.acao !== 'volume') toast(`${m.de} mexeu no PS5 direto de longe.`, 'info', 4000);
+    }
+    ack({ estado: ps5Nativo.estadoRemoto(), falha });
+  });
 
   socket.on('browser-opened', ({ site, by }) => {
     toast(by === settings.name ? `Abrindo ${site} no telão` : `${by} abriu ${site} no navegador do telão`, 'info', 3500, '#38bdf8');
@@ -8429,19 +8439,45 @@ async function pedidoRemoto({ maquina, acao, de }) {
   if (maquina === 'tela') {
     // pedidoDeTela responde sem o "jogo": aqui a resposta vai com ele, para o painel do dono
     const resp = (ok, texto) => responder(ok, `Tela 1: ${texto}`);
-    if (parar) {
-      const key = telaKey && self()?.shares.has(telaKey) ? telaKey : null;
-      if (!key) return resp(true, 'não estava no ar');
-      stopShare(key, true);
-      telaKey = null;
-      return resp(true, 'saiu do ar');
-    }
-    return pedidoDeTela({ acao: 'compartilhar', de }, resp);
+    // na fila do PC: a Tela 1 pelo PC direto usa a mesma ponte dele
+    const vez = filaDePedidos.pc.then(async () => {
+      if (parar) {
+        const key = telaKey && self()?.shares.has(telaKey) ? telaKey : null;
+        if (!key) return resp(true, 'não estava no ar');
+        if (key === pcDireto.key) {
+          diretas.larga('pc');
+          pcDireto.parar();
+          if (lanAbriu.pc === key) lanAbriu.pc = null;
+        } else stopShare(key, true);
+        telaKey = null;
+        return resp(true, 'saiu do ar');
+      }
+      // como o PC direto: pela placa de vídeo, no monitor principal, sem o seletor do Chrome (que
+      // precisava do ajudante clicando nele). Sem o PC direto aqui: o jeito antigo, pelo seletor.
+      let semDireto = null;
+      if (temPcDireto() && !isTouch && controle.ext.ok && controle.ext.liberado) {
+        const r = await tela1PeloDireto(de);
+        if (r.key) {
+          const ok = await liberarControle(r.key);
+          const m = r.monitor;
+          return resp(true, `no ar pelo PC direto (monitor ${m.i + 1}${m.hz ? ` de ${m.hz} Hz` : ''}, 60 qps)${ok ? ', controle liberado' : ', mas sem controle (falta o ajudante do Windows)'}`);
+        }
+        if (r.ocupado) return resp(false, r.ocupado);
+        semDireto = r.erro;
+        diagJogo.evento('tela 1 de longe: o PC direto não abriu, vai pelo seletor', { erro: String(r.erro).slice(0, 200) });
+      }
+      return pedidoDeTela({ acao: 'compartilhar', de }, semDireto
+        ? (ok, texto) => resp(ok, `${ok ? '' : `o PC direto não abriu (${semDireto}) e `}${texto}`)
+        : resp);
+    });
+    filaDePedidos.pc = vez.catch(() => {});
+    return vez;
   }
   if (maquina === 'ps5') return pedidoDeJogo({ maquina: 'ps5', acao: parar ? 'fechar' : 'abrir', de });
   // PC direto
   if (parar) {
     const key = pcDireto.key;
+    if (key && telaKey === key) telaKey = null; // a Tela 1 também vinha por ele
     diretas.larga('pc');
     if (!pcDireto.noAr && !(key && self()?.shares.has(key))) return responder(true, 'O PC direto não estava no ar.');
     if (key && self()?.shares.has(key)) stopShare(key, true);
@@ -8450,6 +8486,24 @@ async function pedidoRemoto({ maquina, acao, de }) {
     return responder(true, 'O PC direto saiu do ar.');
   }
   return pedidoDeJogo({ maquina: 'pc', acao: 'abrir', id: '', de });
+}
+
+// A Tela 1 pelo PC direto: o OBS e a Tela 1 do seletor saem, a placa manda o monitor principal.
+// Devolve { key, monitor }, { erro } (dá para tentar o seletor) ou { ocupado } (não tenta nada).
+async function tela1PeloDireto(de) {
+  const minhas = self()?.shares;
+  const ja = pcDireto.noAr && pcDireto.key && pcDireto.conectado
+    && pcDireto.monitores.find((x) => x.i === pcDireto.conectado.monitor)?.principal;
+  if (!ja) {
+    if (shareBusy) return { ocupado: 'já tem um compartilhamento começando lá' };
+    toast(`${de} pediu a Tela 1 de longe: pondo pelo PC direto…`, 'info', 6000);
+    for (const sh of [...(minhas?.values() || [])]) if (sh.obs) stopShare(sh.key, true);
+    if (telaKey && minhas?.has(telaKey) && telaKey !== pcDireto.key) stopShare(telaKey, true);
+    telaKey = null;
+  }
+  const r = await pcDireto.ligarParaJogo({ principal: true });
+  if (r.key) telaKey = r.key;
+  return r;
 }
 
 // ----- o painel do dono (Empresa → "PC da casa a distância"): escolhe o PC liberado e manda o pedido
@@ -8515,10 +8569,100 @@ $('#sala-config').addEventListener('click', (e) => {
 });
 $('#remoto-pc').addEventListener('change', (e) => {
   try { localStorage.setItem(REMOTO_PC, e.target.value); } catch { /* sem armazenamento */ }
+  remotoPs5 = null;
   renderRemoto();
+  carregarPs5Remoto();
 });
-$('#remoto-pc').closest('details').addEventListener('toggle', (e) => { if (e.target.open) carregarPcsRemotos(); });
-setInterval(() => { if (remotoAberto()) carregarPcsRemotos(); }, 5000);
+$('#remoto-pc').closest('details').addEventListener('toggle', (e) => { if (e.target.open) { carregarPcsRemotos(); carregarPs5Remoto(); } });
+setInterval(() => { if (remotoAberto()) { carregarPcsRemotos(); carregarPs5Remoto(); } }, 5000);
+
+// ----- o "Agora" do PS5 direto de longe: o mesmo da janela do PS5 direto no PC da casa (repouso,
+// volume, dublagem, PS/Create/Options travados e o Lossless para todos), para quem tem a empresa
+let remotoPs5 = null; // o último estado que o PC mandou ({ noAr, ... })
+let remotoPs5Ocupado = false; // uma ação indo: o estado de 5 em 5 s não desenha por cima
+let remotoPs5Volume = false; // arrastando o volume
+function carregarPs5Remoto() {
+  const nick = $('#remoto-pc').value;
+  if (!socket || !state.donoDaSala || !nick || remotoPs5Ocupado) return;
+  socket.emit('hub-ps5', { nick }, (r) => {
+    if (remotoPs5Ocupado || $('#remoto-pc').value !== nick) return;
+    remotoPs5 = r?.ok ? r.estado || null : null;
+    renderRemotoPs5();
+  });
+}
+function renderRemotoPs5() {
+  const caixa = $('#remoto-ps5');
+  const e = remotoPs5;
+  if (!e?.noAr) { caixa.hidden = true; caixa.innerHTML = ''; return; }
+  if (remotoPs5Volume) return; // desenhar de novo soltaria o volume da mão
+  caixa.hidden = false;
+  const pil = (txt, cor) => `<span class="remoto-pil" style="--c:${cor}">${esc(txt)}</span>`;
+  const des = e.conectado && !remotoPs5Ocupado ? '' : ' disabled';
+  const livre = remotoPs5Ocupado ? ' disabled' : '';
+  const linha = (ic, titulo, extra, texto, botoes) => `<div class="remoto-linha"><span class="sala-bloco-ic">${icon(ic, 16)}</span><span><b>${titulo}${extra}</b><small>${texto}</small></span><span class="remoto-acoes">${botoes}</span></div>`;
+  const btn = (acao, rotulo, primario = false, desliga = livre) => `<button type="button" class="${primario ? 'primary' : 'secondary'} small" data-rps5="${acao}"${desliga}>${rotulo}</button>`;
+  const partes = [];
+  partes.push(linha('console', 'PS5', pil(e.fase || 'no ar', e.jogando ? '#4ade80' : '#60a5fa'), esc(e.resolucao || (e.naSala ? '' : 'entrando na sala…')), btn('dormir', 'Pôr em repouso', false, des)));
+  if (e.volume != null) {
+    partes.push(`<div class="remoto-linha"><span class="sala-bloco-ic">${icon('volume', 16)}</span><span><b>Volume do PS5</b><small>O que se ouve no PC da casa. Quem joga ouve no volume das telas dele.</small>
+      <span class="remoto-vol"><input type="range" id="remoto-ps5-vol" min="0" max="100" step="1" value="${Number(e.volume) || 0}" aria-label="Volume do PS5"${livre}><output>${Number(e.volume) || 0}%</output></span></span></div>`);
+  }
+  if (e.dublagem) {
+    const d = e.dublagem;
+    const p = d.estado === 'ligado' ? pil('ligada', '#4ade80') : d.estado === 'abrindo' ? pil('abrindo', '#fbbf24') : d.estado === 'erro' ? pil('erro', '#f87171') : '';
+    partes.push(linha('mic', 'Dublagem (Voz Universal)', p, `${d.resumo ? `<b>${esc(d.resumo)}</b><br>` : ''}Lê as legendas da imagem do PS5 e fala em português para quem joga.`,
+      btn('dublagem', d.ligada ? 'Desligar' : d.estado === 'erro' ? 'Tentar de novo' : 'Ligar', !d.ligada)));
+  }
+  if (e.somPc?.ligado) {
+    partes.push(linha('volume', 'Som do PC', pil('ligado', '#4ade80'), 'Para ligar ou parar, precisa de alguém no PC da casa (o seletor do Chrome).',
+      btn('som-pc-abafar', e.somPc.abafar ? 'Abaixar na voz: sim' : 'Abaixar na voz: não')));
+  }
+  partes.push(linha('console', 'Botão PS travado', e.psTravado ? pil('ligado', '#4ade80') : '', 'O PS de quem joga não chega ao PS5. Daqui, o "Apertar PS" ainda funciona.',
+    btn('ps-apertar', 'Apertar PS', false, des) + btn('ps-travar', e.psTravado ? 'Destravar' : 'Travar', !e.psTravado)));
+  partes.push(linha('console', 'Create e Options travados', e.menuTravado ? pil('ligado', '#4ade80') : '', 'Ninguém pausa, abre o menu do jogo nem captura. Daqui, os botões ainda funcionam.',
+    btn('create-apertar', 'Apertar Create', false, des) + btn('options-apertar', 'Apertar Options', false, des) + btn('menu-travar', e.menuTravado ? 'Destravar' : 'Travar', !e.menuTravado)));
+  if (e.lossless != null) {
+    partes.push(linha('monitores', 'Lossless para todos', e.lossless ? pil('ligado', '#4ade80') : '', 'O Lossless do PC da casa dobra o PS5 de 30 para 60 e todos recebem pelo OBS.',
+      btn('ls-todos', e.lossless ? 'Voltar à imagem direta' : 'Ligar', !e.lossless)));
+  }
+  caixa.innerHTML = `<p class="remoto-ps5-tit">PS5 direto agora</p>${partes.join('')}`;
+}
+const NOME_ACAO_PS5 = {
+  dormir: 'Pondo o PS5 em repouso', dublagem: 'Mudando a dublagem', 'som-pc-abafar': 'Mudando o som do PC', 'ps-travar': 'Mudando o botão PS',
+  'ps-apertar': 'Apertando o PS', 'menu-travar': 'Mudando o Create e o Options', 'create-apertar': 'Apertando o Create',
+  'options-apertar': 'Apertando o Options', 'ls-todos': 'Mudando o Lossless para todos (pode levar até 1 min)', volume: 'Mudando o volume',
+};
+function acaoPs5Remoto(acao, valor) {
+  const nick = $('#remoto-pc').value;
+  if (!socket || !nick || remotoPs5Ocupado) return;
+  remotoPs5Ocupado = true;
+  if (acao !== 'volume') renderRemotoPs5();
+  $('#remoto-status').textContent = `${NOME_ACAO_PS5[acao] || 'Mandando'} no PC de ${nick}…`;
+  socket.emit('hub-ps5', { nick, acao, valor }, (r) => {
+    remotoPs5Ocupado = false;
+    if (!r?.ok) {
+      const erros = { dono: 'Só quem tem a empresa (a senha de dono) manda no PC da casa.', ninguem: `${nick} não está mais na sala (ou deixou de atender o /tela).`, 'sem-resposta': `O PC de ${nick} não respondeu (a sala está aberta lá?).` };
+      $('#remoto-status').textContent = `✕ ${erros[r?.erro] || 'Não deu para mandar o pedido.'}`;
+    } else {
+      $('#remoto-status').textContent = r.falha ? `✕ PC de ${nick}: ${r.falha}` : `✓ PC de ${nick}: feito.`;
+      remotoPs5 = r.estado || remotoPs5;
+    }
+    renderRemotoPs5();
+  });
+}
+$('#remoto-ps5').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rps5]');
+  if (b && !b.disabled) acaoPs5Remoto(b.dataset.rps5);
+});
+$('#remoto-ps5').addEventListener('pointerdown', (e) => { if (e.target.id === 'remoto-ps5-vol') remotoPs5Volume = true; });
+addEventListener('pointerup', () => { remotoPs5Volume = false; });
+$('#remoto-ps5').addEventListener('input', (e) => {
+  if (e.target.id === 'remoto-ps5-vol') e.target.nextElementSibling.textContent = `${e.target.value}%`;
+});
+$('#remoto-ps5').addEventListener('change', (e) => {
+  remotoPs5Volume = false;
+  if (e.target.id === 'remoto-ps5-vol') acaoPs5Remoto('volume', Number(e.target.value));
+});
 // a resposta do PC chegou ('tela-resposta' com jogo: true)
 function remotoResposta(ok, texto, de) {
   if (!remotoEsperando) return;
