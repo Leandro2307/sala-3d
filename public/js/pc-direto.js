@@ -39,6 +39,9 @@ const esperar = async (cond, ms) => {
   return !!cond();
 };
 
+// a Tela 1: o principal do Windows
+const monitorPrincipal = (m) => m.find((x) => x.principal) || m.find((x) => /^screen:0:/.test(x.rotulo || '')) || m[0] || null;
+
 export const temPcDireto = () => typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function' && typeof WebSocket === 'function';
 
 const ERROS = {
@@ -56,8 +59,10 @@ export class PcDireto {
   // compartilhar(fonte, { rotulo }): põe a fonte numa tela da sala; devolve a chave ou null
   // pararTela(key), onEvento(texto, dados), toast, aoAbrir, aoFechar
   // aoParar(): alguém parou de propósito; aoCair(): a imagem caiu sozinha (ver diretas.js)
-  constructor({ pedirPonte, compartilhar, pararTela, onEvento, toast, aoAbrir, aoFechar, aoParar, aoCair }) {
-    Object.assign(this, { pedirPonte, compartilhar, pararTela, onEvento, toast, aoAbrir, aoFechar, aoParar, aoCair });
+  // fixas: opções que valem sempre e não são guardadas (a segunda ponte, da Tela 2: { som: false }, o
+  // som do PC já vai pela Tela 1)
+  constructor({ pedirPonte, compartilhar, pararTela, onEvento, toast, aoAbrir, aoFechar, aoParar, aoCair, fixas = null }) {
+    Object.assign(this, { pedirPonte, compartilhar, pararTela, onEvento, toast, aoAbrir, aoFechar, aoParar, aoCair, fixas });
     this.ws = null;
     this.monitores = [];
     this.nvenc = null;
@@ -69,9 +74,11 @@ export class PcDireto {
     this.raiz = null;
     this.erro = null;
     try { this.opcoes = { ...PADRAO, ...JSON.parse(localStorage.getItem(OPCOES) || '{}') }; } catch { this.opcoes = { ...PADRAO }; }
+    Object.assign(this.opcoes, fixas || {});
   }
 
   guardarOpcoes() {
+    if (this.fixas) return;
     try { localStorage.setItem(OPCOES, JSON.stringify(this.opcoes)); } catch { /* sem armazenamento */ }
   }
 
@@ -278,8 +285,9 @@ export class PcDireto {
     try { return await this.ligarSozinho(volta); } finally { this.paraJogo = false; }
   }
 
-  // principal: a Tela 1 (o monitor principal do Windows), pedida de longe pelo painel Empresa
-  async ligarSozinho({ nome = null, qps = QPS_JOGO, principal = false }) {
+  // principal: a Tela 1 (o monitor principal do Windows), pedida de longe pelo painel Empresa;
+  // segunda: a Tela 2 (o primeiro que não é o principal)
+  async ligarSozinho({ nome = null, qps = QPS_JOGO, principal = false, segunda = false }) {
     if (!temPcDireto()) return { erro: 'este navegador não decodifica vídeo pela página (WebCodecs)' };
     if (!(await this.ligarPonte())) return { erro: this.erro || 'a ponte do PC não abriu' };
     this.monitores = [];
@@ -288,9 +296,10 @@ export class PcDireto {
     await esperar(() => this.monitores.length && this.nvenc != null, 6000);
     if (this.nvenc === false) return { erro: ERROS[this.erroNvenc] || ERROS['sem-nvenc'] };
     const mon = nome ? this.monitores.find((x) => x.nome === nome)
-      : principal ? this.monitores.find((x) => x.principal) || this.monitores.find((x) => /^screen:0:/.test(x.rotulo || '')) || this.monitores[0]
+      : principal ? monitorPrincipal(this.monitores)
+      : segunda ? this.monitores.find((x) => x !== monitorPrincipal(this.monitores))
       : this.monitorDoJogo();
-    if (!mon) return { erro: nome ? 'o monitor que estava no ar não está mais ligado' : 'a ponte não achou nenhum monitor' };
+    if (!mon) return { erro: nome ? 'o monitor que estava no ar não está mais ligado' : segunda ? 'este PC só tem um monitor ligado' : 'a ponte não achou nenhum monitor' };
     const c = this.conectado;
     const certa = () => this.noAr && this.conectado && this.conectado.monitor === mon.i && Number(this.conectado.qps) === qps;
     // já no ar do jeito certo (a sessão que voltou depois de a página recarregar, ainda entrando na

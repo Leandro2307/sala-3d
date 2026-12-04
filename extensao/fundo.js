@@ -709,7 +709,8 @@ async function tratar(m, sender) {
   // PS5 nativo (1.22+, ajudante 1.16+): abre a ponte do Remote Play e devolve a porta e o token dela
   if (m.tipo === 'ps5-ponte') return pedidoNativo('ps5', {}, 20_000);
   // PC direto (1.25+, ajudante 1.19+): a ponte que codifica a tela deste PC na placa de vídeo
-  if (m.tipo === 'pc-ponte') return pedidoNativo('pc-ponte', {}, 20_000);
+  // 1.30+ (ajudante 1.27+): alvo "2" = a segunda ponte, para a Tela 2 ir junto com a 1
+  if (m.tipo === 'pc-ponte') return pedidoNativo('pc-ponte', m.alvo === '2' ? { n: '2' } : {}, 20_000);
   // Lossless (1.23+, ajudante 1.17+): aperta o atalho do Lossless Scaling com a sala na frente
   if (m.tipo === 'pc-lossless') return pedidoNativo('lossless', {}, 10_000);
   // Dublagem do PS5 (1.27+, ajudante 1.21+): acha ou abre o Voz Universal e devolve a porta e o token dele

@@ -2950,7 +2950,7 @@ function attachSockets(io) {
       if (!user) return r({ ok: false, erro: 'fora' });
       if (!dono) return r({ ok: false, erro: 'dono' });
       const m = obj(msg);
-      const maquina = ['tela', 'pc', 'ps5'].includes(m.maquina) ? m.maquina : null;
+      const maquina = ['tela', 'tela2', 'pc', 'ps5'].includes(m.maquina) ? m.maquina : null;
       const acao = m.acao === 'parar' ? 'parar' : 'ligar';
       const nick = cleanText(m.nick, 20).toLowerCase();
       if (!maquina || !nick) return r({ ok: false, erro: 'pedido' });

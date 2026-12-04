@@ -194,7 +194,7 @@ namespace Sala3d
             new Thread(VigiarAtalho) { IsBackground = true }.Start();
             new Thread(VigiarJogo) { IsBackground = true }.Start();
             new Thread(VigiarWifi) { IsBackground = true }.Start();
-            Escrever(new Dictionary<string, object> { { "tipo", "oi" }, { "versao", "1.26.0" } });
+            Escrever(new Dictionary<string, object> { { "tipo", "oi" }, { "versao", "1.27.0" } });
             var json = new JavaScriptSerializer();
             string txt;
             while ((txt = Ler(entrada)) != null)
@@ -248,7 +248,7 @@ namespace Sala3d
                 return;
             }
             if (tipo == "jogos" || tipo == "jogo-abrir" || tipo == "jogo-fechar" || tipo == "obs") { PedidoJogo(m); return; }
-            if (tipo == "ps5" || tipo == "pc-ponte") { PedidoPs5(S(m, "pid"), tipo); return; }
+            if (tipo == "ps5" || tipo == "pc-ponte") { PedidoPs5(S(m, "pid"), tipo, S(m, "n")); return; }
             if (tipo == "lossless") { PedidoLossless(S(m, "pid")); return; }
             if (tipo == "voz") { PedidoVoz(S(m, "pid")); return; }
             if (tipo == "carga") { PedidoCarga(S(m, "pid")); return; }
@@ -810,20 +810,25 @@ namespace Sala3d
         static readonly Dictionary<string, Ponte> pontes = new Dictionary<string, Ponte>();
 
         // tipo "ps5" ou "pc-ponte" (1.19+: o PC direto, a tela deste PC codificada pela placa)
-        static void PedidoPs5(string pid, string tipo = "ps5")
+        // n "2" (1.27+): uma segunda ponte do PC, para a Tela 2 ir junto com a 1 (cada ponte faz uma captura);
+        // o log dela vai para %LOCALAPPDATA%\Sala3d\pc2
+        static void PedidoPs5(string pid, string tipo = "ps5", string n = "")
         {
             new Thread(() =>
             {
                 Dictionary<string, object> r;
-                try { r = tipo == "pc-ponte" ? AbrirPonte("pc", "sala3d-pc.exe") : AbrirPonte("ps5", "sala3d-ps5.exe"); }
+                bool segunda = tipo == "pc-ponte" && n == "2";
+                try { r = tipo == "pc-ponte" ? AbrirPonte(segunda ? "pc2" : "pc", "sala3d-pc.exe", "pc", segunda ? "pc2" : null) : AbrirPonte("ps5", "sala3d-ps5.exe"); }
                 catch (Exception err) { r = new Dictionary<string, object> { { "ok", false }, { "msg", err.Message } }; }
+                if (segunda) r["n"] = "2";
                 r["tipo"] = tipo;
                 r["pid"] = pid;
                 Escrever(r);
             }) { IsBackground = true }.Start();
         }
 
-        static Dictionary<string, object> AbrirPonte(string nome, string arquivo)
+        // pasta: onde está o .exe (senão, a do nome); dados: subpasta de %LOCALAPPDATA%\Sala3d para o log
+        static Dictionary<string, object> AbrirPonte(string nome, string arquivo, string pastaExe = null, string dados = null)
         {
             lock (travaPs5)
             {
@@ -832,13 +837,19 @@ namespace Sala3d
                 if (ponte == null || ponte.p.HasExited)
                 {
                     string pasta = Environment.GetEnvironmentVariable("SALA3D_NATIVO") ?? "";
-                    string exe = Path.Combine(pasta, nome, arquivo);
+                    string exe = Path.Combine(pasta, pastaExe ?? nome, arquivo);
                     if (!File.Exists(exe)) return new Dictionary<string, object> { { "ok", false }, { "msg", "sem-ponte" } };
                     var rnd = new byte[18];
                     using (var g = System.Security.Cryptography.RandomNumberGenerator.Create()) g.GetBytes(rnd);
                     string token = BitConverter.ToString(rnd).Replace("-", "").ToLowerInvariant();
-                    var info = new System.Diagnostics.ProcessStartInfo(exe,
-                        "--porta 0 --token " + token + " --pai " + System.Diagnostics.Process.GetCurrentProcess().Id)
+                    string args = "--porta 0 --token " + token + " --pai " + System.Diagnostics.Process.GetCurrentProcess().Id;
+                    if (dados != null)
+                    {
+                        string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sala3d", dados);
+                        Directory.CreateDirectory(d);
+                        args += " --dados \"" + d + "\"";
+                    }
+                    var info = new System.Diagnostics.ProcessStartInfo(exe, args)
                     {
                         UseShellExecute = false,
                         RedirectStandardOutput = true,

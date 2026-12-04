@@ -2686,7 +2686,8 @@ function stopShare(key, notify, { manter = false } = {}) {
   me.shares.delete(key);
   // a tela do PS5 direto saiu: a sessão com o PS5 acaba junto
   if (sh.ps5 && !manter) ps5Nativo.telaSaiu(key);
-  if (sh.pcDireto && !manter) pcDireto.telaSaiu(key);
+  if (sh.pcDireto && !manter) { pcDireto.telaSaiu(key); pcDireto2.telaSaiu(key); }
+  if (key === tela2Key && !manter) tela2Key = null;
   // o Lossless para todos acaba com a tela: solta a câmera do OBS e fecha a janela do PS5
   if (sh.losslessCam) {
     for (const t of sh.losslessCam.getTracks()) t.stop();
@@ -3270,6 +3271,46 @@ const pcDireto = new PcDireto({
   aoParar: () => diretas.larga('pc'),
   aoCair: () => caiuDireta('pc'),
 });
+
+// A Tela 2 pelo PC direto, junto com a 1 (painel Empresa → "PC da casa a distância"): uma segunda ponte
+// (extensão 1.30+, ajudante 1.27+), cada uma faz uma captura. Sem o som: o do PC já vai pela Tela 1.
+// Não volta sozinha numa queda (as diretas são da Tela 1/PC direto): pede de novo pelo painel.
+let tela2Key = null;
+const pcDireto2 = new PcDireto({
+  pedirPonte: async () => {
+    const r = await controle.pedir('pc-ponte', undefined, undefined, '2', 25_000);
+    // extensão ou ajudante de antes: devolvem a ponte da Tela 1, e conectar nela derrubaria a Tela 1
+    if (r?.ok && r.n !== '2') return { ok: false, erro: 'desconhecido' };
+    return r;
+  },
+  compartilhar: (fonte, info) => compartilharTela2(fonte, info),
+  pararTela: (key) => stopShare(key, true),
+  onEvento: (texto, dados) => diagJogo.evento(`tela 2: ${texto}`, dados),
+  toast: (...a) => toast(...a),
+  aoParar: () => { tela2Key = null; },
+  aoCair: () => { tela2Key = null; },
+  fixas: { som: false },
+});
+async function compartilharTela2(fonte, { rotulo }) {
+  if (!state.joined || !cabeMaisUma()) return null;
+  await semCompartilharAgora();
+  if (shareBusy) return null;
+  shareBusy = true;
+  let key;
+  try {
+    key = await publishShare(fonte.stream, { superficie: 'monitor', alvo: { superficie: 'monitor', rotulo } });
+  } finally {
+    shareBusy = false;
+  }
+  const sh = key && self()?.shares.get(key);
+  if (!sh) return null;
+  sh.pcDireto = fonte;
+  renderPeople();
+  renderSharePop();
+  return key;
+}
+// a instância do PC direto dona desta imagem (a da Tela 1/PC direto ou a da Tela 2)
+const pcDiretoDe = (fonte) => [pcDireto, pcDireto2].find((p) => fonte && p.fonte === fonte) || null;
 
 // a imagem do PC direto numa tela da sala, com o controle liberado (é para jogar). O som não toca aqui:
 // é o próprio som deste PC (quem compartilha já está ouvindo).
@@ -7886,9 +7927,10 @@ async function devolverTelas() {
         ps5Nativo.key = null;
         ps5Nativo.parar();
       }
-      if (g.pcDireto && pcDireto.fonte === g.pcDireto) {
-        pcDireto.key = null;
-        pcDireto.parar();
+      const pcd = pcDiretoDe(g.pcDireto);
+      if (pcd) {
+        pcd.key = null;
+        pcd.parar();
       }
       // a do PC direto e a do PS5 não voltam pela captura do Chrome (pegaria o monitor da sala): voltam
       // pela ponte (voltarDiretas)
@@ -7906,7 +7948,9 @@ async function devolverTelas() {
     }
     if (g.pcDireto) {
       Object.assign(sh, { pcDireto: g.pcDireto });
-      pcDireto.key = key;
+      const pcd = pcDiretoDe(g.pcDireto) || pcDireto;
+      if (pcd === pcDireto2 && tela2Key === g.chave) tela2Key = key;
+      pcd.key = key;
     }
     if (lanAbriu.pc && lanAbriu.pc === g.chave) lanAbriu.pc = key; // o fim da vez ainda a acha
     if (g.doTela) telaKey = key;
@@ -8349,7 +8393,7 @@ async function ligarPs5Sozinho(querAinda = () => true) {
 // um pedido de cada vez por máquina, em fila: o segundo, chegando no meio do primeiro, derrubava a
 // ponte que estava abrindo e deixava a tela dela sobrando na sala (o PC em duas telas). Na fila, um
 // "abrir" repetido acha a máquina já na sala, e um "fechar" no meio de um "abrir" não se perde.
-const filaDePedidos = { pc: Promise.resolve(), ps5: Promise.resolve() };
+const filaDePedidos = { pc: Promise.resolve(), ps5: Promise.resolve(), tela2: Promise.resolve() };
 function pedidoDeJogo(m) {
   const qual = m?.maquina === 'ps5' ? 'ps5' : 'pc';
   const vez = filaDePedidos[qual].then(() => pedidoDeJogoJa(m));
@@ -8442,6 +8486,12 @@ async function pedidoRemoto({ maquina, acao, de }) {
   if (!telaLiberadaAqui()) return;
   const responder = (ok, texto) => socket.emit('tela-resposta', { ok, texto, jogo: true });
   const parar = acao === 'parar';
+  if (maquina === 'tela2') {
+    const resp = (ok, texto) => responder(ok, `Tela 2: ${texto}`);
+    const vez = filaDePedidos.tela2.then(() => pedidoTela2(parar, de, resp));
+    filaDePedidos.tela2 = vez.catch(() => {});
+    return vez;
+  }
   if (maquina === 'tela') {
     // pedidoDeTela responde sem o "jogo": aqui a resposta vai com ele, para o painel do dono
     const resp = (ok, texto) => responder(ok, `Tela 1: ${texto}`);
@@ -8512,6 +8562,29 @@ async function tela1PeloDireto(de) {
   return r;
 }
 
+// A Tela 2 pelo PC direto (a segunda ponte), junto com a Tela 1: o segundo monitor, sem som, com controle
+async function pedidoTela2(parar, de, resp) {
+  if (parar) {
+    const key = tela2Key && self()?.shares.has(tela2Key) ? tela2Key : null;
+    if (!key && !pcDireto2.noAr) return resp(true, 'não estava no ar');
+    pcDireto2.parar();
+    tela2Key = null;
+    return resp(true, 'saiu do ar');
+  }
+  if (!temPcDireto() || isTouch) return resp(false, 'o navegador de lá não abre o PC direto (use o Chrome no PC)');
+  if (!controle.ext.ok || !controle.ext.liberado) return resp(false, 'a extensão da Sala 3D não está liberada no Chrome de lá');
+  if (!(pcDireto2.noAr && pcDireto2.key)) toast(`${de} pediu a Tela 2 de longe: pondo pelo PC direto…`, 'info', 6000);
+  const r = await pcDireto2.ligarParaJogo({ segunda: true });
+  if (!r.key) {
+    const velha = /Recarregue a extensão/.test(r.erro || '');
+    return resp(false, velha ? 'a Tela 2 junto com a 1 precisa da extensão 1.30: no PC de lá, recarregue a extensão em chrome://extensions e feche e abra o Chrome' : `não abriu: ${r.erro}`);
+  }
+  tela2Key = r.key;
+  const ok = await liberarControle(r.key);
+  const m = r.monitor;
+  resp(true, `no ar pelo PC direto (monitor ${m.i + 1}${m.hz ? ` de ${m.hz} Hz` : ''}, 60 qps, o som vai pela Tela 1)${ok ? ', controle liberado' : ', mas sem controle (falta o ajudante do Windows)'}`);
+}
+
 // ----- o painel do dono (Empresa → "PC da casa a distância"): escolhe o PC liberado e manda o pedido
 const REMOTO_PC = 'sala3d-remoto-pc';
 let remotoEsperando = null; // o pedido mandado, até a resposta do PC (ou 3 min: o PS5 tenta até 6 vezes)
@@ -8542,15 +8615,16 @@ function renderRemoto() {
   const dono = nick ? [...state.users.values()].find((u) => u.name === nick) : null;
   const telas = dono ? [...(dono.shares?.values() || [])] : [];
   const ps5 = telas.some((sh) => sh.superficie === 'ps5' || sh.titulo === 'PS5');
-  const monitor = telas.some((sh) => sh.superficie === 'monitor');
+  const monitores = telas.filter((sh) => sh.superficie === 'monitor').length;
+  const monitor = monitores > 0;
   document.querySelector('.remoto-linha:has([data-remoto="ps5"])')?.classList.toggle('no-ar', ps5);
   for (const b of $$('[data-remoto]')) if (!remotoEsperando) b.disabled = !nick;
   // o que está no ar fica numa linha; a resposta do último pedido, na outra (até o próximo)
   $('#remoto-noar').textContent = !nick ? 'Libere o PC da casa: nele, mande uma vez “/tela liberar” no chat, com a sala aberta.'
-    : ps5 || monitor ? `No ar agora: ${[monitor && 'a tela do PC', ps5 && 'o PS5'].filter(Boolean).join(' e ')}.`
+    : ps5 || monitor ? `No ar agora: ${[monitor && (monitores > 1 ? `${monitores} telas do PC` : 'a tela do PC'), ps5 && 'o PS5'].filter(Boolean).join(' e ')}.`
     : 'Nada deste PC no ar agora.';
 }
-const NOME_REMOTO = { tela: 'a Tela 1', pc: 'o PC direto', ps5: 'o PS5 direto' };
+const NOME_REMOTO = { tela: 'a Tela 1', tela2: 'a Tela 2', pc: 'o PC direto', ps5: 'o PS5 direto' };
 $('#sala-config').addEventListener('click', (e) => {
   const b = e.target.closest('[data-remoto]');
   if (!b) return;
