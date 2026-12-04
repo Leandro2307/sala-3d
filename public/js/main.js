@@ -1579,9 +1579,10 @@ function bindSocket() {
     }
   });
 
-  socket.on('user-update', ({ id, name, mic, cam, photo, shirt, char, color, arma, health, ko, status, inativo, gestor, desde, oculto, aparelho }) => {
+  socket.on('user-update', ({ id, name, mic, cam, photo, shirt, char, color, arma, health, ko, status, inativo, gestor, desde, oculto, aparelho, donoSala }) => {
     const u = state.users.get(id);
     if (!u) return;
+    if (donoSala !== undefined) u.donoSala = donoSala; // joga sem aluguel (podeJogarLan)
     // como a pessoa joga (server.js 'aparelho'): vai na faixa "Vez de…"
     if (aparelho !== undefined) {
       u.aparelho = aparelho;
@@ -6400,7 +6401,9 @@ const semTesteLan = (id) => !!state.lan?.semTeste?.includes(id);
 const livreNaFilaLan = (m, id) => !state.lan?.fila?.[m]?.livres || state.lan.fila[m].livres.includes(id);
 // outra pessoa (não id) no teste grátis desta máquina: até acabar, a máquina é dela (server.js testeNaMaquina)
 const testeDeOutroLan = (m, id) => { const t = state.lan?.[m]?.teste; return !!t && !t.ids?.includes(id); };
-const podeJogarLan = (m, id) => !state.lan || idsDaVez(m).includes(id) || (lanLivre(m) && !testeDeOutroLan(m, id) && !semTesteLan(id) && livreNaFilaLan(m, id));
+// o dono da sala (a senha de dono, a empresa) joga sempre, sem aluguel (server.js podeJogarLan)
+const donoJoga = (id) => (id === state.selfId ? state.donoDaSala : !!state.users.get(id)?.donoSala);
+const podeJogarLan = (m, id) => !state.lan || donoJoga(id) || idsDaVez(m).includes(id) || (lanLivre(m) && !testeDeOutroLan(m, id) && !semTesteLan(id) && livreNaFilaLan(m, id));
 // A máquina está alugada para outra pessoa e eu não sou da vez: só assisto (o mesmo do /jogar). No "até alguém
 // novo", quem ainda tem o teste grátis não entra aqui: em segundos a vez é dela.
 // a máquina da tela em foco, se eu estou só assistindo a vez de outra pessoa nela
@@ -6409,7 +6412,7 @@ function assistindoLan() {
   return t && !t.user.isSelf && soVerLan(t.share) ? maquinaDaTela(t.share) : null;
 }
 function soVerLan(sh) {
-  if (!state.lan || !sh) return false;
+  if (!state.lan || !sh || state.donoDaSala) return false;
   const m = maquinaDaTela(sh);
   const v = state.lan[m];
   if (idsDaVez(m).includes(state.selfId)) return false;
@@ -6434,7 +6437,7 @@ function contaNoTesteLan(ev) {
 // Quem joga de graça: enquanto o diagnóstico (teste da conexão) está na tela, nada
 // vai ao jogo, e os 2 min só começam quando terminam ou são pulados
 function seguraNoPreparo(key, ev) {
-  if (!state.lan || state.lan.teste?.[state.selfId] || ev?.t === 'modo' || ev?.t === 'vivo') return false;
+  if (!state.lan || state.donoDaSala || state.lan.teste?.[state.selfId] || ev?.t === 'modo' || ev?.t === 'vivo') return false;
   if (!testeJoga.testando) return false;
   const dono = String(key).split('~')[0];
   if (dono === state.selfId) return false;
@@ -6444,7 +6447,7 @@ function seguraNoPreparo(key, ev) {
 // Quem joga: o teste grátis acabou e a máquina continua livre (sem ser a minha vez): o comando não
 // sai, e abre o aluguel.
 function barradoNoTesteLan(key) {
-  if (!state.lan || !semTesteLan(state.selfId)) return false;
+  if (!state.lan || state.donoDaSala || !semTesteLan(state.selfId)) return false;
   const dono = String(key).split('~')[0];
   if (dono === state.selfId) return false;
   const sh = state.users.get(dono)?.shares.get(key);

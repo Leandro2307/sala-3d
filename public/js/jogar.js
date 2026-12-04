@@ -420,11 +420,27 @@ function entrar() {
     // as conexões antes do primeiro pedido de imagem (aplicarLan → atualizar): sem elas o pedido não sai
     for (const u of data.users) rtc.getPeer(u.id);
     aplicarLan(data.lan);
+    entrarComoDono();
     mandarAparelho(true);
     if (mic.ligado) socket.emit('mic', true); // reconexão com o microfone aberto
     atualizar();
     if (visita) diagJogo.marcar('entrou como visitante (o login ainda na tela)');
     if (visita && conta) virarConta(); // fez o login enquanto o visitante entrava
+  });
+}
+
+// O dono da sala joga sem aluguel (server.js podeJogarLan): com o passe de dono que a sala guardou neste
+// aparelho (main.js, "sala3d-papeis"), o /jogar também entra como dono (pedido do usuário, 2026-12-04)
+function entrarComoDono() {
+  st.dono = false;
+  let passe = null;
+  try { passe = JSON.parse(localStorage.getItem('sala3d-papeis') || '{}')?.[SALA]?.dono || null; } catch { /* sem armazenamento */ }
+  if (!passe || !socket) return;
+  socket.emit('sala-entrar', { passe }, (r) => {
+    st.dono = !!r?.ok;
+    if (!st.dono) return;
+    diagJogo.marcar('entrou como dono da sala (joga sem aluguel)');
+    atualizar();
   });
 }
 
@@ -1138,13 +1154,13 @@ const livreNaFila = (m) => !filaDe(m)?.livres || filaDe(m).livres.includes(st.se
 const minhaPosFila = (m) => (filaDe(m)?.lista || []).findIndex((x) => x.ids.includes(st.selfId)); // -1: fora
 // outra pessoa no teste grátis desta máquina: até acabar, a máquina é dela (server.js testeNaMaquina)
 const testeDeOutro = (m) => { const t = st.lan?.[m]?.teste; return !!t && !t.ids?.includes(st.selfId); };
-const podeJogarLan = (m) => !st.lan || idsDaVez(m).includes(st.selfId) || (lanLivre(m) && !testeDeOutro(m) && !semTeste() && livreNaFila(m));
+const podeJogarLan = (m) => !st.lan || st.dono || idsDaVez(m).includes(st.selfId) || (lanLivre(m) && !testeDeOutro(m) && !semTeste() && livreNaFila(m));
 function minhasMaquinas() { return Object.keys(NOME_MAQ).filter((m) => idsDaVez(m).includes(st.selfId)); }
 // A máquina está alugada para outra pessoa: quem não é da vez só assiste. O "Modo jogo" vira "Tela cheia": a
 // imagem na tela toda, sem controle, sem tutorial e sem o teste da conexão (nada disso iria ao jogo). No
 // "até alguém novo", quem ainda tem o teste grátis não entra aqui: em segundos a vez é dela (deixarJogar avisa).
 function soVerLan(sh = st.alvo?.sh) {
-  if (!st.lan || !sh) return false;
+  if (!st.lan || !sh || st.dono) return false;
   const m = maquinaDaTela(sh);
   const v = st.lan[m];
   if (idsDaVez(m).includes(st.selfId)) return false;
@@ -1451,7 +1467,7 @@ function barrado(key) {
 // De graça: enquanto o diagnóstico (teste da conexão) está na tela, nada vai ao jogo,
 // e os 2 min só começam quando terminam ou são pulados (o servidor não conta o 'modo' nem o 'vivo')
 function seguraNoPreparo(key, ev) {
-  if (!st.lan || meuTesteLan || ev?.t === 'modo' || ev?.t === 'vivo') return false;
+  if (!st.lan || st.dono || meuTesteLan || ev?.t === 'modo' || ev?.t === 'vivo') return false;
   if (!testeJoga.testando) return false;
   const t = acharTela(key);
   if (!t) return false;

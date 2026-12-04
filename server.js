@@ -1124,8 +1124,9 @@ async function vigiarJogoLan(room) {
 // pode mexer nas telas desta pessoa? (dono da tela sempre pode; fora da lan house, todo mundo; na
 // lan house, com a máquina sem ninguém alugado na hora, quem ainda tem o teste grátis: os 2 min
 // correndo ou ainda não começados)
+// O dono da sala (quem entrou com a senha de dono, a empresa) joga sempre, sem aluguel (pedido do usuário, 2026-12-04).
 function podeJogarLan(room, user, donoDaTela, tela) {
-  if (!room.config?.lanhouse?.ligada || user === donoDaTela) return true;
+  if (!room.config?.lanhouse?.ligada || user === donoDaTela || user.donoSala) return true;
   const m = maquinaDaTela(tela);
   const atual = vezLan(room, m);
   if (atual) return !!user.conta && user.conta === atual.conta;
@@ -1152,6 +1153,7 @@ function contaNoTesteLan(ev) {
 // o primeiro comando ao jogo numa máquina livre começa os 2 min do teste grátis desta pessoa; no
 // fim, a sala fica sabendo (a tela de quem joga deixa de aceitar e abre o aluguel para ela)
 function comecarTesteLan(room, user, tela) {
+  if (user.donoSala) return; // o dono joga sem aluguel: não gasta teste grátis nem pega a máquina
   const m = maquinaDaTela(tela);
   if (!room.config?.lanhouse?.ligada || vezLan(room, m)) return;
   if (testeNaMaquina(room, m)) return; // outra pessoa já está no teste desta máquina (a própria já começou)
@@ -1525,7 +1527,7 @@ function publicUser(u) {
     id: u.id, n: u.n, name: u.name, color: u.color, mic: u.mic, cam: u.cam,
     shares: [...u.shares.values()],
     posto: u.posto,
-    status: u.status, inativo: u.inativo, gestor: u.gestor, desde: u.statusDesde,
+    status: u.status, inativo: u.inativo, gestor: u.gestor, donoSala: !!u.donoSala, desde: u.statusDesde,
     p: u.p, r: u.r, a: u.a, photo: u.photo, shirt: u.shirt, char: u.char, arma: u.arma, health: u.health, ko: u.ko, moedas: u.moedas,
     criador: u.criador || null,
     oculto: !!u.oculto,
@@ -1913,6 +1915,7 @@ function attachSockets(io) {
         inativo: false, // sem mexer em nada há um tempo (o navegador avisa)
         statusDesde: Date.now(),
         gestor: false, // provou a senha de gestor (ou de dono): recebe os alertas da equipe
+        donoSala: dono, // provou a senha de dono: joga no modo jogo sem aluguel (podeJogarLan)
         ultimoChamado: 0,
         conta: contaLan, // a conta com que entrou (lanhouse.js): é ela que joga no horário reservado (null: TV sem conta)
         tv: data?.tv === true && !visita, // a página da TV ou o celular como controle dela (public/tv.html)
@@ -2099,7 +2102,7 @@ function attachSockets(io) {
         console.warn('[banco] salvando dono', err.code || err.message);
         return r({ ok: false, erro: 'Não deu para guardar a senha agora. Tente de novo.' });
       }
-      dono = true;
+      virarDono(true);
       virarGestor();
       r({ ok: true, passe: passeDoPapel(room, 'dono') });
       io.to(room.id).emit('sala', salaPublica(room));
@@ -2116,7 +2119,7 @@ function attachSockets(io) {
         if (!podeTentar(ipDe())) return r({ ok: false, erro: 'Muitas tentativas. Espere alguns minutos.' });
         if (!senhaValida(senha) || !confereSenha(senha, room.senhaHash)) return r({ ok: false, erro: 'Senha errada.' });
       }
-      dono = true;
+      virarDono(true);
       virarGestor();
       r({ ok: true, passe: passeDoPapel(room, 'dono') });
     });
@@ -2124,7 +2127,7 @@ function attachSockets(io) {
     socket.on('sala-sair', (_msg, ack) => {
       const r = resposta(ack);
       if (!user) return r({ ok: false });
-      dono = false;
+      virarDono(false);
       if (user.gestor) {
         user.gestor = false;
         io.to(room.id).emit('user-update', { id: user.id, gestor: false });
@@ -2134,6 +2137,13 @@ function attachSockets(io) {
 
     // Gestores: quem tem a senha de gestor (ou é o dono) recebe os alertas da equipe — quem ficou
     // ausente, inativo, em pausa, voltou, entrou ou saiu do sistema.
+    // dono da sala nesta conexão; a pessoa na sala também (todos sabem: quem joga sem aluguel)
+    function virarDono(on) {
+      dono = on;
+      if (!user || !!user.donoSala === on) return;
+      user.donoSala = on;
+      io.to(room.id).emit('user-update', { id: user.id, donoSala: on });
+    }
     function virarGestor() {
       if (!user || user.gestor) return;
       user.gestor = true;
