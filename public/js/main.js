@@ -3382,7 +3382,7 @@ async function trabalhoDeSaves(m) {
   toast(`Saves do GTA 6: ${quem}. O controle de quem joga fica parado até acabar.`, 'info', 6000);
   trabalhoSaves = m.id;
   let res;
-  try { res = await savesPs5.executar({ salvar: m.salvar, carregar: m.carregar }); } finally { trabalhoSaves = null; }
+  try { res = await savesPs5.executar({ salvar: m.salvar, carregar: m.carregar, teste: !!m.teste }); } finally { trabalhoSaves = null; }
   socket.emit('saves-feito', { id: m.id, ...res });
   if (res.erros?.length) toast(`Saves do GTA 6: ${res.erros.join('; ')}`, 'error', 15000);
   else toast(`Saves do GTA 6 prontos${res.salvo ? ` (${m.sai}: ${res.salvo.data})` : ''}.`, 'success', 6000);

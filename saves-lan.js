@@ -115,7 +115,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     r.fila.shift();
     r.trabalho = { ...p, enviado: Date.now() };
     historico(room, { conta: p.sai || p.entra, acao: `começou: ${[p.salvar ? `salvar ${p.sai}` : '', p.carregar ? `carregar ${p.carregar.geral ? 'o geral' : p.entra}` : ''].filter(Boolean).join(' e ')}` });
-    hs[0].emit('saves-trabalho', { id: p.id, sai: p.sai, entra: p.entra, salvar: p.salvar, carregar: p.carregar });
+    hs[0].emit('saves-trabalho', { id: p.id, sai: p.sai, entra: p.entra, salvar: p.salvar, carregar: p.carregar, teste: !!p.teste });
     console.log(`[saves] ${room.id}: trabalho ${p.id} — salvar ${p.salvar ? `${p.sai} (${p.salvar.data || 'espaço vazio'})` : 'nada'}, carregar ${p.carregar ? `${p.carregar.geral ? 'o geral' : p.entra} (${p.carregar.data})` : 'nada'}`);
     if (p.carregar && p.entra) aviso(io, room, p.entra, p.carregar.geral ? 'Preparando o PS5 para você (uns 40 s)…' : 'Carregando o seu save do GTA 6 (uns 40 s). O controle volta sozinho.');
   }
@@ -131,6 +131,12 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     r.ultimo = { id: t.id, sai: t.sai, entra: t.entra, em: Date.now(), total: Math.round((Date.now() - (t.enviado || t.criado)) / 1000), passos };
     const c = room.savesGta || (room.savesGta = {});
     c.contas = c.contas && typeof c.contas === 'object' ? c.contas : {};
+    if (t.teste) {
+      const errosT = Array.isArray(msg.erros) ? msg.erros.map((e) => String(e).slice(0, 200)).slice(0, 4) : [];
+      historico(room, { conta: t.sai, acao: `teste (${r.ultimo.total} s)`, erro: errosT.join('; ') || undefined });
+      guardarSala(room).catch(() => {});
+      return andar(io, room);
+    }
     const erros = Array.isArray(msg.erros) ? msg.erros.map((e) => String(e).slice(0, 200)).slice(0, 4) : [];
     const salvo = msg.salvo && DATA_RE.test(msg.salvo.data || '') ? { data: msg.salvo.data, nome: String(msg.salvo.nome || '').slice(0, 80) } : null;
     if (t.salvar && salvo) {
@@ -207,9 +213,19 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     return { ok: true };
   }
 
-  // o dono manda já: { acao: 'carregar', data } ou { acao: 'salvar', conta }
+  // o dono manda já: { acao: 'carregar', data }, { acao: 'salvar', conta } ou { acao: 'trocar', conta, teste }
+  // (trocar = o fim da vez de quem tem save sem ninguém depois: salva e carrega o geral num trabalho só;
+  // teste = só acha as linhas nas duas listas, sem salvar nem carregar)
   function rodarJa(room, msg) {
     const c = cfg(room);
+    if (msg.acao === 'trocar' && typeof msg.conta === 'string') {
+      const p = montar(room, msg.conta, null);
+      if (!p) return { ok: false, erro: 'Essa conta não tem save (ou falta o geral).' };
+      if (!p.salvar.data && msg.teste) return { ok: false, erro: 'Sem a data do save dela não há o que achar no teste.' };
+      if (msg.teste) p.teste = true;
+      rt(room).fila.push(p);
+      return { ok: true };
+    }
     if (msg.acao === 'carregar') {
       const data = msg.data || c.geral;
       if (!DATA_RE.test(data || '')) return { ok: false, erro: 'Qual save? Marque o geral primeiro.' };

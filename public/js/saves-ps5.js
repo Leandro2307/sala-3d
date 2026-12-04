@@ -173,7 +173,7 @@ export class SavesPs5 {
     // as listas de Carregar e Salvar: o título lá em cima, ou várias linhas com data (o título às vezes não é lido)
     const comData = linhas.filter((l) => dataDoTexto(l.t) || /compartimento vazio/.test(sem(l.t))).length;
     let tela = 'jogo';
-    if (/sobrescrever/.test(tudo) && /\?/.test(tudo)) tela = 'pergunta-sobrescrever';
+    if (/sobrescrever jogo/.test(tudo)) tela = 'pergunta-sobrescrever'; // a lista também diz "Sobrescrever" (no rodapé)
     else if (/carregar jogo\s*\?/.test(tudo)) tela = 'pergunta-carregar';
     else if (/abandonar/.test(tudo) && /\?/.test(tudo) && !/reiniciar checkpoint/.test(tudo)) tela = 'pergunta-abandonar';
     else if (/salvar/.test(topo) && !/carregar um jogo/.test(tudo)) tela = 'lista-salvar';
@@ -261,24 +261,25 @@ export class SavesPs5 {
   async acharNaLista(achou, nome, linhas) {
     let antes = null, iguais = 0;
     this.primeira = null;
-    let pulo = 0;
-    if (linhas) {
-      try { pulo = await this.quantoDescer(achou, linhas); } catch { pulo = 0; }
-    }
     for (let i = 0; i < LINHAS_MAX; i++) {
       const b = await this.lerBarra();
       if (i === 0) this.primeira = b;
-      if (i === 0 && pulo > 1) {
-        this.log(`a linha está ${pulo} abaixo: descendo ${pulo - 1} direto`);
-        for (let k = 0; k < pulo - 1; k++) await this.tocar(BIT_BAIXO, 220);
-        await sono(250);
-        antes = null;
-        continue;
-      }
       if (b && achou(b)) {
         await sono(150);
         const b2 = await this.lerBarra();
         if (b2 && achou(b2)) return b2;
+      }
+      // a 1ª não é: lê a lista uma vez e desce direto até uma antes da procurada (a confirmação é a mesma)
+      if (i === 0) {
+        let pulo = 0;
+        try { pulo = await this.quantoDescer(achou, linhas); } catch { pulo = 0; }
+        if (pulo > 1) {
+          this.log(`a linha está ${pulo} abaixo: descendo ${pulo - 1} direto`);
+          for (let k = 0; k < pulo - 1; k++) await this.tocar(BIT_BAIXO, 220);
+          await sono(250);
+          antes = null;
+          continue;
+        }
       }
       // a lista não andou (fim dela ou a leitura falhou duas vezes no mesmo lugar)
       const chave = b ? `${b.t}|${b.meio.toFixed(3)}` : null;
@@ -291,6 +292,7 @@ export class SavesPs5 {
 
   // quantas linhas abaixo da marcada está a procurada, pela leitura da tela inteira (0: não sei)
   async quantoDescer(achou, linhas) {
+    linhas ??= (await this.lerRecorte(0, 0.08, 0.56, 0.96)).linhas;
     const doTexto = (t) => { const s = sem(t); return { t, data: dataDoTexto(t), auto: /salvamento|automatic/.test(s), vazio: /vazio|compartimento/.test(s) }; };
     const comData = linhas.filter((l) => l.x < 0.5 && (dataDoTexto(l.t) || /compartimento vazio/.test(sem(l.t)))).sort((a, b) => a.y - b.y);
     if (comData.length < 2) return 0;
@@ -314,12 +316,13 @@ export class SavesPs5 {
     await sono(4000);
     // a estrela do canto (olhada barata, sem o leitor) 2x seguidas = o jogo voltou; o leitor só de vez em quando
     // (a pergunta de carregar ainda na tela, ou uma cena sem o HUD)
-    let jogo = 0, estrelas = 0;
+    let jogo = 0, estrelas = 0, naLista = 0;
     for (let i = 1; performance.now() < fim; i++) {
       if (await this.estrela()) { if (++estrelas >= 2) return true; } else estrelas = 0;
       if (i % 5 === 0) {
         const { tela } = await this.qualTela();
         if (tela === 'pergunta-carregar') { await this.tocar(BIT_X, 2000); continue; }
+        if (tela.startsWith('lista') && ++naLista >= 2) throw new Error('a lista continua na tela: não carregou');
         jogo = tela === 'jogo' ? jogo + 1 : 0;
         if (jogo >= 3) return true; // sem a estrela (HUD escondido numa cena), mas sem menu também
       }
@@ -330,35 +333,91 @@ export class SavesPs5 {
 
   // depois do ✕ no menu Jogo a lista leva uns segundos para aparecer (o jogo lê os saves): espera por ela.
   // Sem ela no prazo, o erro leva o que foi lido na tela (para saber onde parou)
-  async esperarLista(tipo) {
-    const fim = performance.now() + LISTA_MAX_MS;
-    let ultima = null;
+  // Olha só a linha marcada (~1 s; a tela inteira leva 4–5 s no PC da casa): com data, é a lista
+  async esperarLista(tipo, max = LISTA_MAX_MS) {
+    const fim = performance.now() + max;
+    let vezes = 0;
     while (performance.now() < fim) {
-      ultima = await this.qualTela();
-      if (ultima.tela === `lista-${tipo}` || ultima.tela === 'lista') return ultima.linhas;
-      // a outra lista (o ✕ caiu no item errado): erro já, sem andar nela
-      if (ultima.tela === `lista-${tipo === 'salvar' ? 'carregar' : 'salvar'}`) break;
-      this.log(`esperando a lista de ${tipo} (vi "${ultima.tela}")`);
-      await sono(600);
+      const b = await this.lerBarra();
+      if (this.telaDaBarra(b) === 'lista') return null;
+      if (++vezes === 2) this.log(`esperando a lista de ${tipo}`);
+      await sono(300);
     }
+    const ultima = await this.qualTela();
+    if (ultima.tela === `lista-${tipo}` || ultima.tela === 'lista') return ultima.linhas;
     const lido = (ultima?.texto || '').replace(/\s+/g, ' ').trim().slice(0, 90);
     console.log('[saves] lista não apareceu; texto lido:', ultima?.texto);
     throw new Error(`esperava a lista de ${tipo} e vi "${ultima?.tela}" (lido: ${lido || 'nada'})`);
   }
 
+  // um pedaço da tela lido (x0..x1, y0..y1 em fração): { texto (sem acento, minúsculo), linhas [{ t, y, x }] }
+  async lerRecorte(x0, y0, x1, y1, maxW = TELA_W) {
+    const c = await this.quadro(maxW);
+    const X0 = Math.round(c.width * x0), Y0 = Math.round(c.height * y0);
+    const w = Math.round(c.width * x1) - X0, h = Math.round(c.height * y1) - Y0;
+    const r = new OffscreenCanvas(w, h);
+    r.getContext('2d').drawImage(c, X0, Y0, w, h, 0, 0, w, h);
+    const leitor = await this.leitorPronto();
+    const { data } = await comPrazo(leitor.recognize(r), LER_MAX_MS, 'ler um pedaço da tela');
+    const linhas = (data.lines || []).map((l) => ({ t: l.text.trim(), y: (Y0 + (l.bbox.y0 + l.bbox.y1) / 2) / c.height, x: (X0 + l.bbox.x0) / c.width })).filter((l) => l.t);
+    return { texto: sem(linhas.map((l) => l.t).join('\n')), linhas };
+  }
+
+  // o que a linha marcada diz da tela, sem ler a tela inteira: null = não sei
+  telaDaBarra(b) {
+    if (!b) return null;
+    const s = sem(b.t);
+    if (/salvar jogo|carregar um jogo|novo jogo/.test(s)) return 'menu-jogo';
+    if (b.data || b.vazio || b.auto) return 'lista';
+    if (/^\W*(mapa|jogo|loja|ajuda|estudio|fotos|configura)/.test(s)) return 'pausa';
+    return null;
+  }
+
+  // O caminho de sempre (passado pelo dono em 2026-12-04), apertado direto e conferido só na chegada:
+  //   do jogo: Options → ↓ (Jogo) → ✕ → [Salvar: ✕] ou [Carregar: ↓ ✕]
+  //   da lista de salvar (logo depois de salvar): ○ (menu Jogo, em "Salvar jogo") → ↓ → ✕ (Carregar)
+  // true = chegou à lista; false = o caminho lendo a tela (missão, menu já aberto, outra coisa na tela)
+  async atalho(tipo) {
+    const daLista = this.onde === 'lista-salvar';
+    this.onde = null;
+    if (daLista) {
+      this.log(`atalho: ○ ↓ ✕ (carregar)`);
+      await this.tocar(BIT_O, 900);
+    } else {
+      const t = this.telaDaBarra(await this.lerBarra());
+      if (t) { this.log(`sem atalho: a tela já é "${t}"`); return false; }
+      this.log(`atalho: Options ↓ ✕ ${tipo === 'salvar' ? '✕' : '↓ ✕'}`);
+      await this.tocar(BIT_OPTIONS, 1000);
+      await this.tocar(BIT_BAIXO, 350);
+      await this.tocar(BIT_X, 900);
+    }
+    if (tipo === 'carregar') await this.tocar(BIT_BAIXO, 350);
+    await this.tocar(BIT_X, 1000);
+    try {
+      await this.esperarLista(tipo, 7000);
+      return true;
+    } catch (err) {
+      this.log(`o atalho não chegou à lista de ${tipo}: vai lendo a tela`);
+      return false;
+    }
+  }
+
   // ---------------------------------------------------------------- o que o servidor pede
   // salva o jogo de agora por cima de "data" (o save da pessoa) ou num espaço vazio (data null).
   // protegidas: as datas que nunca podem ser sobrescritas (o geral e os saves dos outros). → a data nova
-  async salvar({ data, protegidas = [] }) {
-    await this.irAoMenuJogo();
-    // em missão (o "Salvar jogo" apagado): abandona e volta ao menu. A pausa já foi vista no caminho (viuMissao);
-    // só se o menu Jogo já estava aberto volta à pausa para olhar
-    if (this.viuMissao === true || (this.viuMissao === undefined && (await this.emMissao()))) {
-      await this.abandonarMissao();
+  async salvar({ data, protegidas = [] }, teste = false) {
+    let linhas = null;
+    if (!(await this.atalho('salvar'))) {
       await this.irAoMenuJogo();
+      // em missão (o "Salvar jogo" apagado): abandona e volta ao menu. A pausa já foi vista no caminho (viuMissao);
+      // só se o menu Jogo já estava aberto volta à pausa para olhar
+      if (this.viuMissao === true || (this.viuMissao === undefined && (await this.emMissao()))) {
+        await this.abandonarMissao();
+        await this.irAoMenuJogo();
+      }
+      await this.escolherNoMenuJogo('salvar');
+      linhas = await this.esperarLista('salvar');
     }
-    await this.escolherNoMenuJogo('salvar');
-    const linhas = await this.esperarLista('salvar');
     const proibidas = new Set(protegidas.filter((p) => p && p !== data));
     let linha;
     try {
@@ -370,20 +429,29 @@ export class SavesPs5 {
     // já no fim, a busca acima parou nele)
     if (!linha) linha = await this.acharNaLista((b) => b.vazio, 'um espaço vazio');
     if (linha.data && proibidas.has(linha.data)) throw new Error(`a linha ${linha.data} é de outra pessoa`);
+    if (teste) {
+      this.log(`teste: achei ${linha.vazio ? 'um espaço vazio' : linha.data} na lista de salvar (não salvei)`);
+      this.onde = 'lista-salvar';
+      return { data: linha.data, teste: true };
+    }
     this.log(`salvando ${linha.vazio ? 'num espaço vazio' : `por cima de ${linha.data}`}`);
-    await this.tocar(BIT_X, 1200);
-    // a pergunta (só por cima de um save): confere a data antes do ✕
+    await this.tocar(BIT_X, 1000);
+    // a pergunta (só por cima de um save): lê só o meio da tela e confere a data da pergunta antes do ✕
     for (let i = 0; i < 4; i++) {
-      const v = await this.qualTela();
-      if (v.tela === 'pergunta-sobrescrever') {
-        const d = dataDoTexto(v.texto);
+      const v = await this.lerRecorte(0.1, 0.15, 0.9, 0.85);
+      const k = v.linhas.findIndex((l) => /sobrescrever/.test(sem(l.t)));
+      if (k >= 0 && /sobrescrever jogo|\?/.test(sem(v.linhas[k].t))) {
+        // a data da pergunta: nas linhas logo abaixo do título (a lista atrás pode aparecer no recorte)
+        const y = v.linhas[k].y;
+        const d = v.linhas.filter((l) => l.y >= y - 0.01 && l.y <= y + 0.2).map((l) => dataDoTexto(l.t)).find(Boolean);
         if (linha.data && d && d !== linha.data) { await this.tocar(BIT_O); throw new Error(`a pergunta é de ${d}, não de ${linha.data}`); }
         if (d && proibidas.has(d)) { await this.tocar(BIT_O); throw new Error(`${d} é de outra pessoa`); }
-        await this.tocar(BIT_X, 1800);
-        continue;
+        this.log(`confirmando por cima de ${d || linha.data}`);
+        await this.tocar(BIT_X, 1500);
+        break;
       }
-      if (v.tela === 'lista-salvar' || v.tela === 'lista') break;
-      await sono(500);
+      if (this.telaDaBarra(await this.lerBarra()) === 'lista') break; // sem pergunta (espaço vazio): já salvou
+      await sono(400);
     }
     // o save novo sobe ao topo, marcado: a data dele é a nova data da pessoa. Espera ele aparecer (a lista pode
     // voltar antes de o save terminar): a data do topo tem que ser outra que a de antes e a da linha usada
@@ -397,22 +465,28 @@ export class SavesPs5 {
     const nova = topo?.data;
     if (!nova) throw new Error('salvou, mas não consegui ler a data nova');
     this.log(`salvo: ${nova}`, { nome: topo.t });
-    await this.tocar(BIT_O, 700); // volta ao menu Jogo
+    this.onde = 'lista-salvar'; // o carregar seguinte sai daqui: ○ ↓ ✕
     const nome = topo.t.replace(dataDoTexto(topo.t) ? /\d{2}\s*\/.*$/ : /$^/, '').replace(/^[^\p{L}\d(]+/u, '').trim();
     return { data: nova, nome };
   }
 
   // carrega o save de "data" (de quem chega, ou o geral)
-  async carregar({ data }) {
-    await this.irAoMenuJogo();
-    await this.escolherNoMenuJogo('carregar');
-    const linhas = await this.esperarLista('carregar');
+  async carregar({ data }, teste = false) {
+    let linhas = null;
+    if (!(await this.atalho('carregar'))) {
+      await this.irAoMenuJogo();
+      await this.escolherNoMenuJogo('carregar');
+      linhas = await this.esperarLista('carregar');
+    }
     await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`, linhas);
+    if (teste) {
+      this.log(`teste: achei ${data} na lista de carregar (não carreguei)`);
+      return { data, teste: true };
+    }
+    // ✕ na linha → "Carregar jogo?" → ✕ (Sim); se a pergunta demorar, a espera do jogo ainda a confirma
     this.log(`carregando ${data}`);
-    await this.tocar(BIT_X, 1200);
-    const v = await this.qualTela();
-    if (v.tela === 'pergunta-carregar') await this.tocar(BIT_X, 1000);
-    else if (v.tela === 'lista-carregar' || v.tela === 'lista') throw new Error('o ✕ não abriu a pergunta de carregar');
+    await this.tocar(BIT_X, 1100);
+    await this.tocar(BIT_X, 1000);
     await this.esperarJogo();
     this.log(`carregado: ${data}`);
     return { data };
@@ -430,10 +504,12 @@ export class SavesPs5 {
 
   // fecha o menu e devolve o jogo (depois de salvar, quando não há nada para carregar)
   async fecharMenu() {
-    for (let i = 0; i < 6; i++) {
-      const { tela } = await this.qualTela();
+    this.onde = null;
+    for (let i = 0; i < 8; i++) {
+      let tela = this.telaDaBarra(await this.lerBarra());
+      if (!tela) tela = (await this.estrela()) ? 'jogo' : (await this.qualTela()).tela;
       if (tela === 'jogo') return;
-      await this.tocar(tela === 'pausa' ? BIT_OPTIONS : BIT_O, 900);
+      await this.tocar(tela === 'pausa' ? BIT_OPTIONS : BIT_O, 700);
     }
   }
 
@@ -444,16 +520,21 @@ export class SavesPs5 {
     this.parar = false;
     this.t0 = performance.now();
     this.passos = [];
-    const res = { salvo: null, carregado: null, erros: [], passos: this.passos };
+    this.onde = null;
+    const teste = !!pedido.teste; // só acha as linhas, sem salvar nem carregar
+    const res = { salvo: null, carregado: null, erros: [], passos: this.passos, teste };
     this.ps5.prenderJogador?.(true);
     // prazo do trabalho inteiro: estourou, os passos seguintes param (tocar/log dão erro) e quem joga é solto
     const prazo = setTimeout(() => { this.parar = true; res.erros.push('o trabalho passou de 5 min'); }, TRABALHO_MAX_MS);
     try {
-      this.log('abrindo o leitor de texto');
-      await this.leitorPronto();
+      if (!this.leitor) {
+        this.log('abrindo o leitor de texto');
+        await this.leitorPronto();
+      }
+      this.log('começando');
       if (pedido.salvar) {
         for (let tentativa = 1; tentativa <= 2 && !res.salvo && !this.parar; tentativa++) {
-          try { res.salvo = await this.salvar(pedido.salvar); } catch (err) {
+          try { res.salvo = await this.salvar(pedido.salvar, teste); } catch (err) {
             this.log(`salvar falhou (${tentativa}ª): ${err.message}`);
             if (tentativa === 2) res.erros.push(`salvar: ${err.message}`);
           }
@@ -463,13 +544,13 @@ export class SavesPs5 {
       // outros no save dele); o progresso de quem saiu desde o último save é o que se perde
       if (pedido.carregar?.data) {
         for (let tentativa = 1; tentativa <= 2 && !res.carregado && !this.parar; tentativa++) {
-          try { res.carregado = await this.carregar(pedido.carregar); } catch (err) {
+          try { res.carregado = await this.carregar(pedido.carregar, teste); } catch (err) {
             this.log(`carregar falhou (${tentativa}ª): ${err.message}`);
             if (tentativa === 2) res.erros.push(`carregar: ${err.message}`);
           }
         }
       }
-      if (!res.carregado && !this.parar) await this.fecharMenu().catch(() => {});
+      if ((!res.carregado || teste) && !this.parar) await this.fecharMenu().catch(() => {});
     } catch (err) {
       res.erros.push(err.message);
     } finally {
