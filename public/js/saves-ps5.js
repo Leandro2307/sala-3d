@@ -23,6 +23,7 @@ const TESS_URL = '/vendor/tesseract/tesseract.esm.min.js';
 const BIT_X = 1 << 0, BIT_O = 1 << 1, BIT_OPTIONS = 1 << 9;
 const BIT_CIMA = 1 << 12, BIT_BAIXO = 1 << 13, BIT_DIREITA = 1 << 15;
 const PAUSA_MS = 700; // depois de um toque, quanto espera a tela mudar antes de ler
+const LISTA_MAX_MS = 12_000; // do ✕ no menu Jogo até a lista de saves aparecer
 const CARREGANDO_MAX_MS = 120_000; // carregar um save leva ~20 s; com o PS5 ocupado, até 2 min
 const LINHAS_MAX = 18; // 15 espaços + o automático + folga: mais que isso a lista não andou
 
@@ -284,6 +285,24 @@ export class SavesPs5 {
     throw new Error('o jogo não voltou depois de carregar');
   }
 
+  // depois do ✕ no menu Jogo a lista leva uns segundos para aparecer (o jogo lê os saves): espera por ela.
+  // Sem ela no prazo, o erro leva o que foi lido na tela (para saber onde parou)
+  async esperarLista(tipo) {
+    const fim = performance.now() + LISTA_MAX_MS;
+    let ultima = null;
+    while (performance.now() < fim) {
+      ultima = await this.qualTela();
+      if (ultima.tela === `lista-${tipo}` || ultima.tela === 'lista') return true;
+      // a outra lista (o ✕ caiu no item errado): erro já, sem andar nela
+      if (ultima.tela === `lista-${tipo === 'salvar' ? 'carregar' : 'salvar'}`) break;
+      this.log(`esperando a lista de ${tipo} (vi "${ultima.tela}")`);
+      await sono(1200);
+    }
+    const lido = (ultima?.texto || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    console.log('[saves] lista não apareceu; texto lido:', ultima?.texto);
+    throw new Error(`esperava a lista de ${tipo} e vi "${ultima?.tela}" (lido: ${lido || 'nada'})`);
+  }
+
   // ---------------------------------------------------------------- o que o servidor pede
   // salva o jogo de agora por cima de "data" (o save da pessoa) ou num espaço vazio (data null).
   // protegidas: as datas que nunca podem ser sobrescritas (o geral e os saves dos outros). → a data nova
@@ -295,8 +314,7 @@ export class SavesPs5 {
       await this.irAoMenuJogo();
     }
     await this.escolherNoMenuJogo('salvar');
-    const { tela } = await this.qualTela();
-    if (tela !== 'lista-salvar' && tela !== 'lista') throw new Error(`esperava a lista de salvar e vi "${tela}"`);
+    await this.esperarLista('salvar');
     const proibidas = new Set(protegidas.filter((p) => p && p !== data));
     let linha;
     try {
@@ -343,8 +361,7 @@ export class SavesPs5 {
   async carregar({ data }) {
     await this.irAoMenuJogo();
     await this.escolherNoMenuJogo('carregar');
-    const { tela } = await this.qualTela();
-    if (tela !== 'lista-carregar' && tela !== 'lista') throw new Error(`esperava a lista de carregar e vi "${tela}"`);
+    await this.esperarLista('carregar');
     await this.acharNaLista((b) => b.data === data && !b.auto, `o save ${data}`);
     this.log(`carregando ${data}`);
     await this.tocar(BIT_X, 1500);
