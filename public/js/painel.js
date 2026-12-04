@@ -764,6 +764,18 @@ $('#remoto-ps5').addEventListener('change', (e) => {
 });
 
 // ================================================================== começo
+// o teclado do iPhone: a tela de login fica na parte visível acima dele (e encolhe o que não é o campo)
+function acompanharTeclado() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const raiz = document.documentElement.style;
+  raiz.setProperty('--pn-vv-h', `${vv.height}px`);
+  raiz.setProperty('--pn-vv-top', `${vv.offsetTop}px`);
+  document.body.classList.toggle('pn-teclado', innerHeight - vv.height > 120);
+}
+window.visualViewport?.addEventListener('resize', acompanharTeclado);
+window.visualViewport?.addEventListener('scroll', acompanharTeclado);
+acompanharTeclado();
 hydrateIcons();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 {

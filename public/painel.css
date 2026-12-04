@@ -37,14 +37,23 @@
 
 /* ------------------------------------------------------------ entrar */
 .pn-login {
+  /* acompanha a parte da tela que o teclado deixa livre (painel.js, visualViewport): no app instalado o iPhone
+     não empurra a página, e a barra da senha dele ficava em cima do campo */
   position: fixed;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: var(--pn-vv-top, 0px);
+  height: var(--pn-vv-h, 100%);
   display: grid;
   place-items: center;
   padding: calc(var(--pn-topo) + 24px) 20px calc(var(--pn-baixo) + 24px);
   overflow-y: auto;
 }
 .pn-login-card { width: min(380px, 100%); display: grid; gap: 6px; animation: aj-abre 320ms var(--ease) both; }
+/* teclado aberto: some o que não é o campo, para o campo e o Entrar caberem acima dele */
+.pn-teclado .pn-login-logo, .pn-teclado .pn-login-sub, .pn-teclado .pn-instalar { display: none; }
+.pn-teclado .pn-login h1 { margin-bottom: 14px; font-size: 22px; }
+.pn-teclado .pn-login { place-items: end center; padding-top: 12px; padding-bottom: 16px; }
 .pn-login-logo {
   display: grid;
   place-items: center;
