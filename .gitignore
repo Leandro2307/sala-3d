@@ -32,3 +32,6 @@ __pycache__/
 
 # relatórios do modo jogo baixados do servidor (npm run relatorios)
 relatorios/
+
+# a ponte em uso renomeada para compilar a nova por cima (o Windows deixa renomear um .exe aberto)
+extensao/nativo/*/*.antigo.exe

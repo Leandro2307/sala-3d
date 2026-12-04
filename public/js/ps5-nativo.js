@@ -18,6 +18,7 @@ import { descricaoSemReordenar, temTocadorSom, criarTocadorSom, paraOTocador } f
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CAB = 8;
 const VIDEO = 1, SOM = 2, CABECALHO = 3;
+const RECOD_VIDEO = 4, RECOD_CAB = 5; // a imagem recodificada na placa daqui (ponte 1.2, recod.c)
 const CHAVE_MS = 300; // intervalo mínimo entre pedidos de quadro-chave ao PS5
 // A cópia daqui (a tela da sala) pede bem menos: o quadro-chave do PS5 é grande e vai para quem joga
 // também. O PS5 não manda quadro-chave sozinho de tempos em tempos: sem pedir, a cópia ficaria parada.
@@ -57,6 +58,12 @@ const TOQUE_MS = 120; // um toque de botão daqui
 // movimento: o próprio chiaki-ng usa 15 em 1080p). Dá para pôr à mão até 50 Mbps.
 const BANDA = { 720: 10000, 1080: 15000 };
 export const bandaDaImagem = (altura) => BANDA[altura] || BANDA[1080];
+// A recodificação na placa (ponte 1.2): a banda de cada tamanho em H.264 (kbps). O teto do 1080p é a banda
+// da sessão do PS5 (o H.264 precisa de mais que o H.265 para a mesma imagem: não passa do que ele manda,
+// como TETO_RECOD_H264 no codificador do Chrome); o piso é o mesmo do turbo (bandaMinDe em turbo.js).
+const RECOD_MAX = { 540: 6000, 720: 10000 };
+const RECOD_MIN = { 540: 800, 720: 1500, 1080: 2500 };
+const RECOD_SOLTAR_MS = 5000; // ninguém mais pedindo a imagem recodificada: a placa para depois disso
 // o Remote Play vai até 1080p (os testes de 1440p e 4K saíram: o PS5 recusava)
 const IMAGENS = [[720, 60], [720, 30], [1080, 60], [1080, 30]];
 const NOME_IMAGEM = { 720: '720p', 1080: '1080p' };
@@ -269,9 +276,12 @@ export function infoDoSpsHevc(nal) {
 // ------------------------------------------------------------------ a fonte (vídeo e som do PS5)
 // Quem assina recebe { cfg }, { quadro, chave, ts, t0 } e { som, ts, hz, canais }. ts em µs.
 export class Ps5Fonte {
-  constructor({ pedirChave, onEvento, hevc = false }) {
+  // soRepasse: os quadros só vão para o turbo, sem a cópia decodificada para a tela da sala (a imagem
+  // recodificada na placa, Ps5Nativo.ligarRecod: a sala já mostra a original)
+  constructor({ pedirChave, onEvento, hevc = false, soRepasse = false }) {
     this.pedirChaveDaPonte = pedirChave;
     this.onEvento = onEvento;
+    this.soRepasse = soRepasse;
     this.hevc = hevc; // H.265 (Annex B, ver infoDoSpsHevc) em vez do H.264 (avc)
     this.vps = null;
     this.assinantes = new Set();
@@ -285,7 +295,8 @@ export class Ps5Fonte {
     this.pendentes = new Map(); // ts -> hora (decodificação local)
     this.esperaChave = true;
     this.parada = false;
-    this.montarSaida();
+    if (soRepasse) this.stream = new MediaStream();
+    else this.montarSaida();
   }
 
   // a imagem e o som para a tela da sala: trilhas geradas (Chrome) ou um canvas
@@ -502,7 +513,7 @@ export class Ps5Fonte {
   // ---------------------------------------------------------------- a cópia para a tela da sala
   configurarDec() {
     const cfg = this.cfg;
-    if (!cfg) return;
+    if (!cfg || this.soRepasse) return;
     try {
       if (!this.dec || this.dec.state === 'closed') {
         this.dec = new VideoDecoder({
@@ -525,7 +536,7 @@ export class Ps5Fonte {
   }
 
   decodificar(dados, chave, ts, t0) {
-    if (!this.dec || this.dec.state !== 'configured') return;
+    if (this.soRepasse || !this.dec || this.dec.state !== 'configured') return;
     if (this.esperaChave && !chave) { this.pedirChave(true); return; }
     // decodificador atrasado (o PC engasgou): pula até o próximo quadro-chave
     if (this.dec.decodeQueueSize > 6) { this.esperaChave = true; this.pedirChave(true); return; }
@@ -744,8 +755,9 @@ export class Ps5Nativo {
   // somPc: { ligado(), alternar(), abafar(), alternarAbafar() } — o som do PC (Voz Universal) junto com o do PS5
   // dublagem: { ligada(), estado(), resumo(), ultimaFala(), alternar() } — o Voz Universal lendo a imagem do PS5 (voz-universal.js)
   // aoParar(): alguém parou de propósito; aoCair(): a imagem caiu sozinha (ver diretas.js)
-  constructor({ pedirPonte, compartilhar, pararTela, onTremor, onGatilhos, onEvento, toast, aoAbrir, aoFechar, jogarComLossless, losslessTodos, somPc, volume, dublagem, aoParar, aoCair }) {
-    Object.assign(this, { pedirPonte, compartilhar, pararTela, onTremor, onGatilhos, onEvento, toast, aoAbrir, aoFechar, jogarComLossless, losslessTodos, somPc, volume, dublagem, aoParar, aoCair });
+  // trocarFonte(key): as sessões do turbo nessa tela recomeçam (a recodificação na placa caiu: voltam ao Chrome)
+  constructor({ pedirPonte, compartilhar, pararTela, onTremor, onGatilhos, onEvento, toast, aoAbrir, aoFechar, jogarComLossless, losslessTodos, somPc, volume, dublagem, aoParar, aoCair, trocarFonte }) {
+    Object.assign(this, { pedirPonte, compartilhar, pararTela, onTremor, onGatilhos, onEvento, toast, aoAbrir, aoFechar, jogarComLossless, losslessTodos, somPc, volume, dublagem, aoParar, aoCair, trocarFonte });
     this.ws = null;
     this.toque = 0; // os bits que tocar() aperta agora por cima de quem joga
     this.mapa = null; // o mapa pelo menu travado: null, 'abrindo', 'aberto' ou 'fechando' (pedirMapa)
@@ -844,8 +856,66 @@ export class Ps5Nativo {
     const dados = u.subarray(CAB);
     if (!this.fonte) return;
     if (tipo === VIDEO) this.fonte.quadro(dados, u[1], (u[2] << 8) | u[3]);
-    else if (tipo === SOM) this.fonte.som(dados);
-    else if (tipo === CABECALHO) this.fonte.cabecalho(dados);
+    else if (tipo === SOM) {
+      this.fonte.som(dados);
+      if (this.fonte.recod?.altura) this.fonte.recod.som(dados); // quem recebe a recodificada leva o mesmo som
+    } else if (tipo === CABECALHO) this.fonte.cabecalho(dados);
+    else if (tipo === RECOD_VIDEO) this.fonte.recod?.quadro(dados, 0, 0);
+    else if (tipo === RECOD_CAB) this.fonte.recod?.cabecalho(dados);
+  }
+
+  // ---------------------------------------------------------------- a imagem recodificada na placa
+  // Ponte 1.2 (recod.c): quando a imagem do PS5 não pode ir como chegou (H.265 para quem só tem H.264,
+  // 720p pedido, rede que não leva a banda da sessão), a ponte decodifica no NVDEC e codifica no NVENC,
+  // em vez de o Chrome daqui decodificar e codificar (TurboEnvio.ligarRecod). Para o turbo isto é uma
+  // fonte como a do PC direto: a banda (fonte.recod.banda) e o tamanho (pedirAltura) mudam lá.
+  ligarRecod(fonte) {
+    if (!this.recodNaPonte || !fonte || fonte.recod) return;
+    const r = new Ps5Fonte({ pedirChave: () => this.mandar({ tipo: 'recod-chave' }), onEvento: this.onEvento, soRepasse: true });
+    r.ehRecod = true;
+    r.disponivel = true;
+    r.alturas = new Map(); // o tamanho que cada pessoa pediu: a placa vai no maior
+    r.altura = null; // o pedido à ponte agora (null: parada)
+    r.banda = {
+      atual: 6000,
+      max: 6000,
+      min: RECOD_MIN[720],
+      mudar: (nova) => {
+        const b = r.banda;
+        const k = Math.round(Math.min(b.max, Math.max(b.min, nova)));
+        if (Math.abs(k - b.atual) < 100) return;
+        b.atual = k;
+        if (r.altura && this.fonte?.recod === r) this.mandar({ tipo: 'recod-banda', kbps: k });
+      },
+    };
+    r.pedirAltura = (id, altura) => { r.alturas.set(id, Number(altura) || 1080); this.agendarRecod(r); };
+    r.soltarAltura = (id) => { if (r.alturas.delete(id)) this.agendarRecod(r); };
+    if (fonte.somCfg) r.somCabecalho(fonte.somCfg);
+    fonte.recod = r;
+  }
+
+  // a ponte vai no maior tamanho pedido; sem ninguém pedindo por RECOD_SOLTAR_MS, a placa para
+  agendarRecod(r) {
+    clearTimeout(r.soltar);
+    if (r.parada || this.fonte?.recod !== r) return;
+    const pedidas = [...r.alturas.values()];
+    if (!pedidas.length) {
+      r.soltar = setTimeout(() => {
+        if (r.alturas.size || !r.altura) return;
+        r.altura = null;
+        this.mandar({ tipo: 'recod-parar' });
+      }, RECOD_SOLTAR_MS);
+      return;
+    }
+    const altura = Math.max(...pedidas);
+    if (altura === r.altura) return;
+    // a ponte troca o tamanho sem esperar quadro-chave do PS5 (o decodificador reduz para o novo na hora)
+    const b = r.banda;
+    b.max = altura >= 1000 ? Math.max(RECOD_MAX[720], Number(this.fonte?.kbps) || BANDA[1080]) : RECOD_MAX[altura >= 700 ? 720 : 540];
+    b.min = RECOD_MIN[altura >= 1000 ? 1080 : altura >= 700 ? 720 : 540];
+    b.atual = Math.round(Math.min(b.max, Math.max(b.min, b.atual)));
+    r.altura = altura;
+    this.mandar({ tipo: 'recod', altura, kbps: b.atual });
   }
 
   texto(txt) {
@@ -854,7 +924,29 @@ export class Ps5Nativo {
     switch (m.tipo) {
       case 'oi':
         this.versaoPonte = m.versao;
+        this.recodNaPonte = !!m.recod;
+        if (this.fonte) this.ligarRecod(this.fonte); // jogar() cria a fonte antes de o "oi" chegar
         break;
+      case 'recod':
+        // a placa abriu o codificador (ou trocou de tamanho): o SPS novo chega junto
+        if (this.fonte?.recod) this.fonte.recod.ponte = m;
+        this.onEvento?.('ps5 direto: recodificando na placa', m);
+        break;
+      case 'recod-conta':
+        // a cada 10 s: quadros e ms da chegada do PS5 à saída da placa (vai no relatório pelo turbo)
+        if (this.fonte?.recod) this.fonte.recod.contaPonte = m;
+        break;
+      case 'recod-saiu': {
+        // a placa não deu (sem NVDEC, imagem de 10 bits, NVENC ocupado…): quem recebia volta ao Chrome
+        const r = this.fonte?.recod;
+        this.onEvento?.('ps5 direto: a recodificação na placa saiu', m);
+        if (r && m.erro) {
+          r.disponivel = false;
+          r.altura = null;
+          if (this.key) this.trocarFonte?.(this.key);
+        }
+        break;
+      }
       case 'consoles':
         this.consoles = Array.isArray(m.lista) ? m.lista : [];
         break;
@@ -883,6 +975,7 @@ export class Ps5Nativo {
         if (!this.fonte) {
           this.fonte = new Ps5Fonte({ pedirChave: () => this.mandar({ tipo: 'chave' }), onEvento: this.onEvento, hevc: m.codec === 'h265' });
           this.fonte.vigia = (frame) => this.olhar(frame);
+          this.ligarRecod(this.fonte);
           this.retomada = true;
           this.onEvento?.('ps5 direto: sessão retomada (a página recarregou)', m);
         }
@@ -897,6 +990,7 @@ export class Ps5Nativo {
         break;
       case 'som':
         this.fonte?.somCabecalho({ hz: m.hz, canais: m.canais });
+        this.fonte?.recod?.somCabecalho({ hz: m.hz, canais: m.canais });
         this.onEvento?.('ps5 direto: som', m);
         break;
       case 'tremor':
@@ -969,6 +1063,7 @@ export class Ps5Nativo {
     this.fonte?.parar();
     this.fonte = new Ps5Fonte({ pedirChave: () => this.mandar({ tipo: 'chave' }), onEvento: this.onEvento, hevc: codec === 'h265' });
     this.fonte.vigia = (frame) => this.olhar(frame);
+    this.ligarRecod(this.fonte);
     this.fase = 'procurando';
     this.onEvento?.('ps5 direto: pedido', { altura, qps, kbps, codec });
     this.mandar({ tipo: 'conectar', id, altura, qps, kbps, codec });
@@ -1005,6 +1100,7 @@ export class Ps5Nativo {
     if (motivo) this.toast?.(`PS5 desligado: ${motivo}.`, 'warn', 6000);
     const key = this.key;
     this.key = null;
+    if (fonte?.recod) { clearTimeout(fonte.recod.soltar); fonte.recod.parar(); }
     fonte?.parar();
     if (key) this.pararTela?.(key);
     this.render();

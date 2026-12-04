@@ -16,9 +16,11 @@
 //   1 quadro de vídeo (Annex B, como saiu do PS5; marcas bit0 = recuperado pelo chiaki)
 //   2 pacote de som (Opus, 48 kHz)
 //   3 cabeçalho do vídeo (SPS/PPS do perfil) — vem antes do 1º quadro e de novo a cada página nova
+//   4 quadro recodificado nesta placa (H.264 Annex B; marcas bit1 = quadro-chave), 5 SPS/PPS dele (recod.c)
 // Texto (JSON), daqui para lá: oi, consoles, achados, registro, estado, conectado, som, tremor, pin,
-// saiu, aviso. De lá para cá: consoles, descobrir, importar, registrar, conectar, pad, chave, pin,
-// parar, dormir, ps (botão PS por um instante).
+// saiu, aviso, recod, recod-conta, recod-saiu. De lá para cá: consoles, descobrir, importar, registrar,
+// conectar, pad, chave, pin, parar, dormir, ps (botão PS por um instante), recod, recod-banda,
+// recod-chave, recod-parar.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -40,7 +42,7 @@
 #include <chiaki/base64.h>
 #include <chiaki/controller.h>
 
-#define VERSAO "1.1.0" // 1.1: movimento do controle (giroscópio, acelerômetro, orientação) no pad
+#define VERSAO "1.2.0" // 1.1: movimento do controle (giroscópio, acelerômetro, orientação) no pad; 1.2: recodificação na placa (recod.c)
 #define MAX_CONSOLES 8
 #define MAX_MSG (64 * 1024)
 
@@ -710,10 +712,13 @@ static void registrar(const char *m)
 	}
 }
 
+#include "recod.c"
+
 // ------------------------------------------------------------------ sessão
 static bool video_cb(uint8_t *buf, size_t tam, int32_t perdidos, bool recuperado, void *user)
 {
 	(void)user;
+	recod_entregar(buf, tam); // a placa daqui recodificando para quem joga (recod.c): uma cópia
 	// o cabeçalho do perfil (SPS/PPS) chega pelo mesmo caminho, sozinho, antes do 1º quadro: guarda
 	// para a página que chegar depois e manda como tipo 3. Ele não tem fatia de imagem (NAL 1 ou 5).
 	bool soCabecalho = true;
@@ -996,6 +1001,7 @@ static unsigned __stdcall rodar_sessao(void *arg)
 		goto fim;
 	}
 	WaitForSingleObject(fimSessao, INFINITE);
+	recod_parar(); // a recodificação é desta sessão (a próxima pode vir em outro codec)
 	EnterCriticalSection(&travaSessao);
 	sessao = NULL;
 	LeaveCriticalSection(&travaSessao);
@@ -1161,6 +1167,14 @@ static void tratar(const char *m)
 		if(sessao) chiaki_session_request_idr(sessao);
 		LeaveCriticalSection(&travaSessao);
 	}
+	else if(strcmp(tipo, "recod") == 0) recod_pedido(m);
+	else if(strcmp(tipo, "recod-banda") == 0)
+	{
+		int kb = (int)json_num(m, "kbps", 0);
+		if(kb >= RECOD_MIN_KBPS && kb <= RECOD_MAX_KBPS) { InterlockedExchange(&recodKbps, kb); SetEvent(recodAcordar); }
+	}
+	else if(strcmp(tipo, "recod-chave") == 0) InterlockedExchange(&recodIdr, 1);
+	else if(strcmp(tipo, "recod-parar") == 0) recod_parar();
 	else if(strcmp(tipo, "consoles") == 0) mandar_consoles();
 	else if(strcmp(tipo, "descobrir") == 0)
 	{
@@ -1255,7 +1269,7 @@ static unsigned __stdcall pagina(void *arg)
 	LeaveCriticalSection(&travaEnvio);
 	registrar_log("pagina conectada");
 	char oi[160];
-	snprintf(oi, sizeof(oi), "{\"tipo\":\"oi\",\"versao\":\"%s\",\"sessao\":%s}", VERSAO, sessaoRodando ? "true" : "false");
+	snprintf(oi, sizeof(oi), "{\"tipo\":\"oi\",\"versao\":\"%s\",\"sessao\":%s,\"recod\":true}", VERSAO, sessaoRodando ? "true" : "false");
 	enviar_texto(oi);
 	mandar_consoles();
 	// sessão já no ar (a página recarregou): o que ela precisa para continuar
@@ -1275,6 +1289,7 @@ static unsigned __stdcall pagina(void *arg)
 		if(sessao) chiaki_session_request_idr(sessao);
 		LeaveCriticalSection(&travaSessao);
 	}
+	if(recodLigado) recod_para_pagina_nova();
 	atender(s);
 	EnterCriticalSection(&travaEnvio);
 	if(cliente == s) { cliente = INVALID_SOCKET; closesocket(s); }
@@ -1300,6 +1315,16 @@ int main(int argc, char **argv)
 	int porta = 0;
 	DWORD pai = 0;
 	token[0] = 0;
+	InitializeCriticalSection(&travaLog);
+	InitializeCriticalSection(&travaEnvio);
+	InitializeCriticalSection(&travaSessao);
+	recod_iniciar_travas();
+	// teste da recodificação sem PS5 e sem página (log em ps5-recod-teste.log, na pasta de agora)
+	if(argc >= 7 && strcmp(argv[1], "--teste-recod") == 0)
+	{
+		arquivoLog = fopen("ps5-recod-teste.log", "w");
+		return recod_teste(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]), argv[6], argc >= 8 ? atoi(argv[7]) : 0);
+	}
 	for(int i = 1; i + 1 < argc; i++)
 	{
 		if(strcmp(argv[i], "--porta") == 0) porta = atoi(argv[++i]);
@@ -1318,9 +1343,6 @@ int main(int argc, char **argv)
 		snprintf(pastaDados, sizeof(pastaDados), "%s\\Sala3d", la ? la : ".");
 	}
 	CreateDirectoryA(pastaDados, NULL);
-	InitializeCriticalSection(&travaLog);
-	InitializeCriticalSection(&travaEnvio);
-	InitializeCriticalSection(&travaSessao);
 	InitializeCriticalSection(&travaConsoles);
 	InitializeCriticalSection(&travaAchados);
 	char caminhoLog[MAX_PATH];

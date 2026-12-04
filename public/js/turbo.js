@@ -1151,6 +1151,13 @@ export class TurboEnvio {
           : caiuHaPouco ? 'turbo: o PS5 repassado não coube há pouco — codificando aqui direto'
             : passa ? 'turbo: o PS5 está mandando mais do que a conexão leva — codificando aqui' : 'turbo: a rede de quem joga não leva o PS5 repassado — codificando aqui', { ps5Kbps: kbpsPs5, taxa: fonte.taxa?.(10) ?? null, tetoKbps: teto ?? null, estimativaKbps: rede?.saidaKbps ?? null, rttMs: rede?.rttMs ?? null, caminho: rede?.local ?? null, familia: rede?.familia ?? null });
     }
+    // PS5 direto com a ponte 1.2: a placa daqui decodifica (NVDEC) e codifica de novo (NVENC), no lugar do
+    // Chrome — o codificador dele levava 11,5 ms por quadro na mediana, 25 em 1 de 10 e 38 nos piores
+    // (relatórios de 26/11 a 04/12, 77% do tempo do PS5 no turbo), e entregava ~65% da banda pedida; na
+    // ponte, ~5 ms da chegada à saída e a banda pedida (teste de 04/12, H.265 1080p → H.264 720p). Sem ela
+    // (ponte antiga, placa sem NVDEC, a imagem tratada, um perfil pedido de propósito), o Chrome.
+    const recod = fonte && !fonte.banda && !tratar && (!recodificar || pedido.porFalha) && fonte.recod?.disponivel ? fonte.recod : null;
+    if (recod) return this.ligarRecod(id, canal, key, fonte, recod, { versao, som, somMix: t.somMix, rede, pedido, pedida });
     if (!temTurboEnvio()) return responder({ erro: 'navegador' });
     const original = t.stream?.getVideoTracks()[0];
     if (!original || original.readyState !== 'live') return responder({ erro: 'sem-tela' });
@@ -1205,6 +1212,44 @@ export class TurboEnvio {
     });
     // quem joga toca o som do turbo (versão nova, com o canal "turbo-som"): o som da tela vai junto
     if (som) this.ligarSom(s, (t.ps5 && t.somMix) || t.stream);
+  }
+
+  // ---------------------------------------------------------------- PS5 recodificado na placa
+  // A imagem recodificada pela ponte (Ps5Nativo.ligarRecod) vai como a do PC direto (ligarPs5 com a banda
+  // da ponte), com o que o codificador daqui fazia para o PS5: começa no tamanho e na banda que o teste da
+  // conexão disse que cabem, o tamanho acompanha a rede (tamanhoNaPlaca) e o repasse é tentado de novo
+  // com a rede calma (voltarAoRepasse).
+  ligarRecod(id, canal, key, fonte, recod, { versao, som, somMix, rede, pedido, pedida }) {
+    const teto = this.tetoDe(id, pedido);
+    let altura = pedida;
+    if (teto) altura = ALTURAS.find((x) => x <= altura && bandaMinDe(x) <= teto * 1000 * 0.8) ?? ALTURAS.at(-1);
+    recod.pedirAltura(id, altura);
+    this.onEvento?.(id, 'turbo: o PS5 recodificado na placa daqui (ponte)', { altura, pedida, ps5Kbps: Number(fonte.kbps) || null, hevc: !!fonte.hevc, tetoKbps: teto ?? null, porFalha: !!pedido.porFalha });
+    this.ligarPs5(id, canal, key, recod, { versao, som, somMix, rede, pedido });
+    const s = this.sessoes.get(id);
+    if (!s || s.ps5 !== recod) return;
+    s.naPlaca = true;
+    s.recodificado = true; // voltarAoRepasse e o relatório: a imagem do PS5 não vai como veio
+    s.recodPorFalha = !!pedido.porFalha || !!this.lembrado(id)?.caiu;
+    s.kbpsFonte = Number(fonte.kbps) || null;
+    s.altTeto = pedida; // tamanhoNaPlaca sobe até o pedido
+    s.alturaPlaca = altura;
+    // o teste da conexão já disse o que o caminho leva: começa perto dele (ligarPs5 começou pela estimativa)
+    if (teto && teto * 0.8 < recod.banda.atual) recod.banda.mudar(Math.round(teto * 0.8));
+  }
+
+  // O tamanho da imagem recodificada pela rede (decidirAltura, como no codificador daqui): no piso do tamanho
+  // com a rede sem levar, desce um degrau; no teto com a fila baixa, sobe até o pedido. A ponte troca na hora.
+  tamanhoNaPlaca(s, kbps, fila, tranco, cortou, agora) {
+    const r = s.ps5;
+    const a = s.ajuste;
+    const h = s.alturaPlaca || s.altTeto || 1080;
+    const alt = decidirAltura({ h, teto: s.altTeto || 1080, banda: kbps * 1000, min: r.banda.min * 1000, max: r.banda.max * 1000, cortou, fila, tranco, a, agora });
+    if (alt == null) return;
+    this.onEvento?.(s.id, 'turbo: tamanho pela rede (placa)', { de: h, para: alt, bandaKbps: kbps, filaMs: Math.round(fila) });
+    s.alturaPlaca = alt;
+    a.trocasDeTamanho = (a.trocasDeTamanho || 0) + 1;
+    r.pedirAltura(s.id, alt);
   }
 
   // ---------------------------------------------------------------- PS5 direto
@@ -1263,7 +1308,7 @@ export class TurboEnvio {
       let kbps = bandaInicial({ max: b.max, min: b.min ?? PONTE_MIN_KBPS, rede, desconhecida: Math.min(b.max * 0.6, 8000) });
       if (pedido?.porFalha && Number(pedido.bandaInicialKbps) > 0) kbps = Math.max(b.min ?? PONTE_MIN_KBPS, Math.min(kbps, Number(pedido.bandaInicialKbps)));
       b.mudar(kbps);
-      this.onEvento?.(id, 'turbo: banda inicial da placa (PC direto)', { kbps, maxKbps: b.max, estimativaKbps: rede?.saidaKbps ?? null, caminho: rede?.local ?? null, lan: !!rede?.lan });
+      this.onEvento?.(id, fonte.ehRecod ? 'turbo: banda inicial da placa (PS5 recodificado)' : 'turbo: banda inicial da placa (PC direto)', { kbps, maxKbps: b.max, estimativaKbps: rede?.saidaKbps ?? null, caminho: rede?.local ?? null, lan: !!rede?.lan });
     }
     fonte.pedirChave();
   }
@@ -1694,8 +1739,15 @@ export class TurboEnvio {
     // PC direto (pc-direto.js): os quadros vêm da placa pela ponte; a banda muda lá (fonte.banda, em kbps)
     if (!s.enc && s.ps5?.banda) {
       const b = s.ps5.banda;
+      const cortou = a.altas >= 2 && !tranco; // antes de decidirBanda (ela zera a conta ao cortar)
       const nova = decidirBanda({ atual: b.atual, min: b.min ?? PONTE_MIN_KBPS, max: b.max, fila, a, entrega });
       if (nova !== b.atual) { b.mudar(nova); a.mudou++; }
+      // PS5 recodificado na placa: o tamanho também acompanha a rede (como no codificador do Chrome), e com
+      // a rede calma tenta de novo o PS5 repassado como veio
+      if (s.naPlaca) {
+        this.tamanhoNaPlaca(s, b.atual, fila, tranco, cortou, agora);
+        this.voltarAoRepasse(s, fila, pulou).catch(() => {});
+      }
       return;
     }
     if (!s.enc || s.enc.state !== 'configured' || !s.config) return;
@@ -1944,7 +1996,10 @@ export class TurboEnvio {
       bandaMinKbps: s.enc && s.cfg ? bandaMinDe(s.cfg.h) / 1000 : s.ps5?.banda ? (s.ps5.banda.min ?? PONTE_MIN_KBPS) : null,
       bandaMaxKbps: s.enc && s.cfg ? this.tetoBanda(s, s.cfg.h) / 1000 : s.ps5?.banda ? s.ps5.banda.max : null,
       // PS5: repassado como veio ou codificado aqui (a rede não levava a banda dele), e a banda da sessão
-      ps5: s.ps5 && !s.ps5.banda ? { repasse: true, kbps: Number(s.ps5.kbps) || null } : s.recodificado ? { repasse: false, kbps: s.kbpsFonte } : null,
+      // naPlaca: recodificado na placa pela ponte (ligarRecod); ms: da chegada do PS5 à saída da placa (10 s)
+      ps5: s.ps5 && !s.ps5.banda ? { repasse: true, kbps: Number(s.ps5.kbps) || null }
+        : s.naPlaca ? { repasse: false, naPlaca: true, kbps: s.kbpsFonte, ms: s.ps5?.contaPonte?.ms ?? null, maxMs: s.ps5?.contaPonte?.maxMs ?? null, codMs: s.ps5?.contaPonte?.codMs ?? null }
+          : s.recodificado ? { repasse: false, kbps: s.kbpsFonte } : null,
       rxKbps: s.ajuste.rxs?.length ? s.ajuste.rxs[s.ajuste.rxs.length - 1] : null, // o que chegou lá (o último aviso)
       estimativaKbps: s.rede?.saidaKbps ?? null, // a do WebRTC quando a sessão começou
       lan: s.rede ? !!s.rede.lan : null,

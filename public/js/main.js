@@ -3312,6 +3312,7 @@ async function compartilharPcDireto(fonte, { rotulo, auto = false }) {
 const ps5Nativo = new Ps5Nativo({
   aoParar: () => diretas.larga('ps5'),
   aoCair: () => caiuDireta('ps5'),
+  trocarFonte: (key) => turboEnvio.trocarFonte(key), // a recodificação na placa caiu: o Chrome codifica de novo
   pedirPonte: () => controle.pedir('ps5-ponte', undefined, undefined, undefined, 25_000),
   compartilhar: (fonte) => compartilharPs5(fonte),
   pararTela: (key) => stopShare(key, true),
