@@ -2297,6 +2297,24 @@ function attachSockets(io) {
         r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
       }
     });
+    // passar um horário da agenda para outra conta (lanhouse.js transferir)
+    socket.on('lan-transferir', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala transfere horário.' });
+      const { maquina, conta, inicio, fim, para } = obj(msg);
+      try {
+        const res = await lan.transferir({ sala: room.id, maquina, conta, inicio, fim, para });
+        if (res.ok) {
+          avisarLan(room, true);
+          // a outra pessoa já na sala: o liberado/a vez dela começa sem esperar a volta de 5 s
+          comecarLiberadasDe(room, res.para);
+        }
+        r(res);
+      } catch (err) {
+        console.warn('[lan] transferir', err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
+      }
+    });
     socket.on('lan-desmarcar', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala desmarca horário.' });

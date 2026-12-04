@@ -1404,6 +1404,29 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { ok: true, conta: lista[0].conta, maquina: MAQUINAS[maquinaDe(lista[0].maquina)] };
   }
 
+  // O dono passa um horário da agenda para outra conta (pedido de 2026-12-04: "transferir para outra pessoa"): as horas
+  // pagas dessa conta nessa máquina que caem em [inicio, fim) (um bloco da agenda) ficam com a outra, do jeito que
+  // estão (paga, liberada, marcada, pacote ou banco). Valendo agora, a vez troca na próxima volta (5 s). A outra conta
+  // precisa existir (a pessoa entrou uma vez), para um nome digitado errado não levar o horário.
+  async function transferir({ sala, maquina, conta, inicio, fim, para }) {
+    const m = maquinaDe(maquina);
+    const de = limparNome(conta), nome = limparNome(para);
+    if (!nomeValido(nome)) return { ok: false, erro: 'Escreva o nome da conta para quem vai o horário.' };
+    if (nome === de) return { ok: false, erro: `O horário já é de ${de}.` };
+    if (!(await banco.lerConta(nome))) return { ok: false, erro: `Não existe a conta "${nome}". A pessoa precisa ter entrado uma vez (no /jogar basta o nome).` };
+    const a = Number(inicio), b = Number(fim);
+    const lista = [...reservas.values()].filter((r) => r.sala === sala && maquinaDe(r.maquina) === m && r.conta === de && r.status === 'paga'
+      && r.inicio < b && (r.fimCedo || r.inicio + HORA) > a);
+    if (!lista.length) return { ok: false, erro: 'Esse horário mudou ou não existe mais. Abra a agenda de novo.' };
+    for (const r of lista) {
+      r.conta = nome;
+      await guardar(r);
+    }
+    console.log(`[lan] ${sala} ${MAQUINAS[m]}: ${lista.length} hora(s) de ${de} passadas para ${nome}`);
+    aoMudar?.(sala);
+    return { ok: true, de, para: nome, maquina: MAQUINAS[m], horas: lista.length };
+  }
+
   // O dono monta um pacote (PACOTE_*): "horasDia" horas a partir de "hora", "dias" dias seguidos a partir de "dia", para
   // uma conta, com PACOTE_DESCONTO sobre a hora da agenda. As horas ficam pendentes (seguras para os outros) enquanto o
   // link vale; o dono manda o link e a pessoa paga no cartão (parcelado, se a conta da Stripe deixa) ou no Pix. Pago,
@@ -1605,5 +1628,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, transferir, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

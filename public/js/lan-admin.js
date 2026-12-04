@@ -58,6 +58,8 @@ export class LanAdmin {
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !this.aberto) return;
       e.stopImmediatePropagation();
+      // com o Transferir aberto, o Esc fecha só ele
+      if (this.transf) return this.acao('transf-fechar', {});
       this.fechar();
     }, true);
     for (const b of this.el.querySelectorAll('[data-aba]')) b.addEventListener('click', () => this.irPara(b.dataset.aba));
@@ -76,6 +78,28 @@ export class LanAdmin {
         this.pac.conta = e.target.value;
         this.marcarContas();
         this.textoPacote();
+      } else if (e.target.name === 'lib-outro') {
+        // horas inteiras, como no "Outro" do banco de horas
+        const v = e.target.value.replace(/\D/g, '').slice(0, 3);
+        if (v !== e.target.value) e.target.value = v;
+        const n = Number(v) || 0;
+        e.target.parentElement.classList.toggle('on', n > 0);
+        if (n) this.lib.tempo = String(n);
+        else if (!TEMPOS.some(([t]) => t === this.lib.tempo)) this.lib.tempo = '1';
+        for (const b of this.el.querySelectorAll('[data-acao="lib-tempo"]')) b.setAttribute('aria-pressed', String(!n && b.dataset.tempo === this.lib.tempo));
+        this.textoLiberar();
+      } else if (e.target.name === 'hrs-outro') {
+        // só horas inteiras (pedido de 2026-12-04: "apenas valor cheio"): vírgula, ponto e o resto saem
+        const v = e.target.value.replace(/\D/g, '').slice(0, 4);
+        if (v !== e.target.value) e.target.value = v;
+        const n = Math.min(1000, Number(v) || 0);
+        e.target.parentElement.classList.toggle('on', n > 0);
+        for (const b of this.el.querySelectorAll('[data-acao="hrs-n"]')) b.setAttribute('aria-pressed', String(!n && Number(b.dataset.n) === this.hrs.n));
+        if (n) this.hrs.n = n;
+        this.textoHoras();
+      } else if (e.target.name === 'transf-para') {
+        if (this.transf) this.transf.para = e.target.value;
+        for (const b of this.el.querySelectorAll('[data-acao="transf-conta"]')) b.setAttribute('aria-pressed', String(b.dataset.conta === e.target.value.trim().toLowerCase()));
       } else if (e.target.name === 'hrs-conta') {
         this.hrs.conta = e.target.value;
         this.marcarContas();
@@ -109,6 +133,9 @@ export class LanAdmin {
       if (e.target.name === 'conta') { e.preventDefault(); this.liberar(); }
       if (e.target.name === 'pac-conta') { e.preventDefault(); this.gerarPacote(); }
       if (e.target.name === 'hrs-conta') { e.preventDefault(); this.darHoras(1); }
+      if (e.target.name === 'transf-para') { e.preventDefault(); this.$('[data-acao="transf-ok"]')?.click(); }
+      if (e.target.name === 'hrs-outro') { e.preventDefault(); this.darHoras(1); }
+      if (e.target.name === 'lib-outro') { e.preventDefault(); this.liberar(); }
       if (e.target.name === 'teste-conta') { e.preventDefault(); this.acao('novo-teste', { conta: e.target.value }); }
       if (e.target.name === 'webhook') { e.preventDefault(); this.acao('webhook-salvar', {}); }
     });
@@ -192,7 +219,7 @@ export class LanAdmin {
     if (!r?.ok || !this.aberto) return;
     this.painel = r;
     this.renderAba('agora');
-    this.renderAba('agenda');
+    if (!this.$('[data-aba-corpo="agenda"]')?.contains(document.activeElement)) this.renderAba('agenda');
     this.renderAba('jogadores');
     this.renderContas();
     this.renderEsperando();
@@ -586,7 +613,8 @@ export class LanAdmin {
       <div class="lanadm-campo" id="lanadm-jogo"></div>
       <div class="lanadm-campo"${marcar ? ' hidden' : ''}>
         <span class="lanadm-rot">Tempo</span>
-        <div class="lanadm-chips">${tempos.map(([v, t]) => `<button type="button" data-acao="lib-tempo" data-tempo="${v}" aria-pressed="${l.tempo === v}"${v === 'novo' ? ' class="largo"' : ''}>${t}</button>`).join('')}</div>
+        <div class="lanadm-chips">${tempos.map(([v, t]) => `<button type="button" data-acao="lib-tempo" data-tempo="${v}" aria-pressed="${l.tempo === v}"${v === 'novo' ? ' class="largo"' : ''}>${t}</button>`).join('')}
+          <label class="lanadm-hrs-outro${tempos.some(([v]) => v === l.tempo) ? '' : ' on'}"><input name="lib-outro" type="number" inputmode="numeric" min="1" max="999" step="1" placeholder="Outro" value="${tempos.some(([v]) => v === l.tempo) ? '' : esc(l.tempo)}" aria-label="Outra quantidade de horas">h</label></div>
       </div>
       <p class="lanadm-explica" id="lanadm-explica"></p>
       <button type="button" class="primary block" data-acao="liberar" id="lanadm-liberar">${icon('play', 16)} Liberar sem pagar</button>
@@ -865,7 +893,8 @@ export class LanAdmin {
       </div>
       <div class="lanadm-campo">
         <span class="lanadm-rot">Quantas horas</span>
-        <div class="lanadm-chips">${[1, 2, 3, 5, 10, 20, 30, 60].map((n) => `<button type="button" data-acao="hrs-n" data-n="${n}" aria-pressed="${h.n === n}">${n} h</button>`).join('')}</div>
+        <div class="lanadm-chips">${[1, 2, 3, 5, 10, 20, 30, 60].map((n) => `<button type="button" data-acao="hrs-n" data-n="${n}" aria-pressed="${h.n === n}">${n} h</button>`).join('')}
+          <label class="lanadm-hrs-outro${[1, 2, 3, 5, 10, 20, 30, 60].includes(h.n) ? '' : ' on'}"><input name="hrs-outro" type="number" inputmode="numeric" min="1" max="1000" step="1" placeholder="Outro" value="${[1, 2, 3, 5, 10, 20, 30, 60].includes(h.n) ? '' : h.n}" aria-label="Outra quantidade de horas">h</label></div>
       </div>
       <p class="lanadm-explica" id="lanadm-hrs-explica"></p>
       <div class="lanadm-acoes">
@@ -893,7 +922,11 @@ export class LanAdmin {
     if (!t?.contas?.length) return `<div class="lanadm-vazio grande"><span class="lanadm-vazio-ic">${icon('users', 30)}</span><b>Ainda ninguém jogou desde que começou a contar</b><small>A cada 30 s o servidor anota quem está com a vez de cada máquina e se a pessoa está jogando de verdade (a imagem chegando e a página aberta). Assim que alguém jogar, aparece aqui.</small></div>`;
     const per = this.perJog || 'tudo';
     const k = { tudo: ['vez', 'jogou'], semana: ['vez7', 'jogou7'], hoje: ['vezHoje', 'jogouHoje'] }[per];
-    const lista = t.contas.filter((c) => c[k[0]] > 0).sort((a, b) => b[k[1]] - a[k[1]] || b[k[0]] - a[k[0]]);
+    // quem jogou menos de 30 min no período não aparece (pedido de 2026-12-04): só o número, embaixo
+    const MIN_JOGOU = 30 * 60;
+    const todos = t.contas.filter((c) => c[k[0]] > 0);
+    const lista = todos.filter((c) => c[k[1]] >= MIN_JOGOU).sort((a, b) => b[k[1]] - a[k[1]] || b[k[0]] - a[k[0]]);
+    const poucos = todos.length - lista.length;
     const dur = (s) => {
       const m = Math.round(s / 60);
       if (m < 60) return `${m} min`;
@@ -925,7 +958,8 @@ export class LanAdmin {
             <small>${per === 'tudo' ? `${c.ps5 ? `PS5 ${dur(c.ps5)}` : ''}${c.ps5 && c.pc ? ' · ' : ''}${c.pc ? `PC ${dur(c.pc)}` : ''} · ${c.dias} dia${c.dias > 1 ? 's' : ''} · ` : ''}última vez ${quando(c.ultimo)}</small>
           </div>
         </li>`;
-      }).join('')}</ol>` : '<small class="lanadm-nada">Ninguém jogou nesse período.</small>'}`;
+      }).join('')}</ol>` : '<small class="lanadm-nada">Ninguém jogou 30 min ou mais nesse período.</small>'}
+      ${poucos ? `<small class="lanadm-nada">${poucos} conta${poucos > 1 ? 's' : ''} com menos de 30 min jogados não aparece${poucos > 1 ? 'm' : ''}.</small>` : ''}`;
   }
 
   // ---------------------------------------------------------------- saves do combo do GTA 6 (saves-lan.js)
@@ -1042,6 +1076,26 @@ export class LanAdmin {
     if (ok) this.toast(ok, 'success', 5000);
   }
 
+  async transferir(d) {
+    const para = (this.transf?.para || '').trim().toLowerCase();
+    if (!para) {
+      this.$('[name="transf-para"]')?.focus();
+      return this.toast('Escreva para quem vai o horário (ou toque em quem está na sala).', 'warn');
+    }
+    if (this.ocupado) return;
+    this.ocupado = true;
+    let r;
+    try {
+      r = await this.emitir('lan-transferir', { maquina: d.m, conta: d.conta, inicio: Number(d.inicio), fim: Number(d.fim), para });
+    } finally {
+      this.ocupado = false;
+    }
+    if (!r?.ok) return this.toast(r?.erro || 'Não deu para transferir.', 'error', 7000);
+    this.transf = null;
+    this.toast(`${r.horas > 1 ? `${r.horas} horas` : 'O horário'} do ${r.maquina} de ${r.de} ${r.horas > 1 ? 'passaram' : 'passou'} para ${r.para}.`, 'success', 6000);
+    this.carregar();
+  }
+
   saldoDe(conta) {
     return this.painel?.bancoHoras?.saldos?.find((s) => s.conta === conta)?.horas ?? 0;
   }
@@ -1129,18 +1183,36 @@ export class LanAdmin {
         html += `<h3 class="lanadm-dia">${nome}</h3><ul class="lanadm-agenda">`;
       }
       const jaEsta = a.inicio <= agora && a.fim > agora;
-      html += `<li class="${jaEsta ? 'agora' : ''}">
+      const chave = `${a.maquina}|${a.conta}|${a.inicio}`;
+      const tr = this.transf?.chave === chave;
+      html += `<li class="${jaEsta ? 'agora' : ''}${tr ? ' transferindo' : ''}">
         <span class="lanadm-hora">${hora(a.inicio)}<small>${hora(a.fim)}</small></span>
         <span class="lanadm-tag ${a.maquina}">${MAQ[a.maquina]}</span>
         <span class="lanadm-nome"><b>${esc(a.conta)}</b>${a.jogoNome ? `<small>${esc(a.jogoNome)}</small>` : ''}</span>
         <span class="lanadm-pill ${a.liberado ? 'azul' : a.pacote ? 'roxo' : a.banco ? 'amarelo' : 'verde'}">${jaEsta ? 'Agora · ' : ''}${a.marcada ? 'Marcado' : a.liberado ? 'Liberado' : a.pacote ? 'Pacote' : a.banco ? 'Banco de horas' : 'Pago'}</span>
-        ${a.marcada && a.ids?.length ? `<button type="button" class="ghost-btn small" data-acao="desmarcar" data-ids="${esc(a.ids.join(','))}">Desmarcar</button>` : ''}
+        ${tr ? '' : `<button type="button" class="ghost-btn small" data-acao="transf-abrir" data-chave="${esc(chave)}">Transferir</button>`}
+        ${a.marcada && a.ids?.length && !tr ? `<button type="button" class="ghost-btn small" data-acao="desmarcar" data-ids="${esc(a.ids.join(','))}">Desmarcar</button>` : ''}
+        ${tr ? this.htmlTransferir(a) : ''}
       </li>`;
     }
     if (diaAtual) html += '</ul>';
     const pagando = this.painel.pagando || [];
     if (pagando.length) html += `<div class="lanadm-aviso">${icon('moeda', 14)} No pagamento agora: ${pagando.map((p) => `<b>${esc(p.conta)}</b> (${MAQ[p.maquina]}, ${hora(p.inicio)})`).join(', ')}</div>`;
     return `${this.htmlLinhaTempo(48)}${html}<div class="lanadm-sub largo"><span>${icon('link', 14)} Página de aluguel</span>${atalhos}</div>`;
+  }
+
+  // o campo de "Transferir" dentro da linha da agenda: para quem (as contas na sala num toque) e confirmar
+  htmlTransferir(a) {
+    const naSala = (this.painel?.naSala || []).filter((c) => c !== a.conta);
+    return `<div class="lanadm-transf">
+      <span class="lanadm-transf-tit">Passar ${hora(a.inicio)}–${hora(a.fim)} de <b>${esc(a.conta)}</b> para:</span>
+      <div class="lanadm-linha">
+        <input name="transf-para" maxlength="20" autocomplete="off" spellcheck="false" placeholder="nome da conta" value="${esc(this.transf.para || '')}">
+        <button type="button" class="primary small" data-acao="transf-ok" data-m="${a.maquina}" data-conta="${esc(a.conta)}" data-inicio="${a.inicio}" data-fim="${a.fim}">Transferir</button>
+        <button type="button" class="ghost-btn small" data-acao="transf-fechar">Cancelar</button>
+      </div>
+      ${naSala.length ? `<div class="lanadm-contas"><small>Na sala agora:</small>${naSala.map((c) => `<button type="button" class="lanadm-conta" data-acao="transf-conta" data-conta="${esc(c)}" aria-pressed="${this.transf.para === c}">${esc(c)}</button>`).join('')}</div>` : ''}
+    </div>`;
   }
 
   htmlAjustes() {
@@ -1241,6 +1313,15 @@ export class LanAdmin {
   async acao(a, d) {
     if (a === 'ligar') return this.ligar(true);
     if (a.startsWith('sav-')) return this.acaoSaves(a, d);
+    if (a === 'transf-abrir' || a === 'transf-fechar' || a === 'transf-conta') {
+      if (a === 'transf-abrir') this.transf = { chave: d.chave, para: '' };
+      else if (a === 'transf-fechar') this.transf = null;
+      else this.transf.para = d.conta;
+      this.renderAba('agenda');
+      if (this.transf) setTimeout(() => this.$('[name="transf-para"]')?.focus(), 0);
+      return;
+    }
+    if (a === 'transf-ok') return this.transferir(d);
     if (a === 'jog-per') {
       this.perJog = d.per;
       return this.renderAba('jogadores');
@@ -1256,6 +1337,9 @@ export class LanAdmin {
     if (a === 'lib-tempo') {
       this.lib.tempo = d.tempo;
       for (const b of this.el.querySelectorAll('[data-acao="lib-tempo"]')) b.setAttribute('aria-pressed', String(b.dataset.tempo === d.tempo));
+      const outro = this.$('[name="lib-outro"]');
+      if (outro) outro.value = '';
+      outro?.parentElement.classList.remove('on');
       return this.textoLiberar();
     }
     if (a === 'lib-hora') {
@@ -1307,6 +1391,9 @@ export class LanAdmin {
     if (a === 'hrs-n') {
       this.hrs.n = Number(d.n);
       for (const b of this.el.querySelectorAll('[data-acao="hrs-n"]')) b.setAttribute('aria-pressed', String(Number(b.dataset.n) === this.hrs.n));
+      const outro = this.$('[name="hrs-outro"]');
+      if (outro) outro.value = '';
+      outro?.parentElement.classList.remove('on');
       return this.textoHoras();
     }
     if (a === 'hrs-dar') return this.darHoras(Number(d.sinal));
