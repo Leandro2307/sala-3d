@@ -93,6 +93,12 @@
       </div>
     </section>
 
+    <!-- -------------------------------------------------- Ao vivo: as telas no ar na sala (ver e mexer, painel.js) -->
+    <section class="pn-tela pn-rola" data-tela="aovivo" hidden>
+      <p class="pn-intro">O que está no ar na sala agora. Toque numa tela para ver e, se ela deixa, mexer nela.</p>
+      <div class="pn-lista pn-telas-ar" id="pn-telas-ar"></div>
+    </section>
+
     <!-- -------------------------------------------------- PC da casa a distância (Empresa → "PC da casa a distância") -->
     <section class="pn-tela pn-rola" data-tela="pc" hidden>
       <p class="pn-intro">Daqui você põe no ar a tela do PC que fica na casa (o liberado com <code>/tela liberar</code>). Vale na hora.</p>
@@ -242,10 +248,60 @@
 
   <nav class="pn-tabbar" role="tablist">
     <button type="button" role="tab" data-ir="lan" aria-selected="true"><span class="pn-tab-ic"><i data-icon="gamepad" data-size="22"></i><i class="pn-dot" id="lan-dot" hidden></i></span>Lan house</button>
+    <button type="button" role="tab" data-ir="aovivo"><span class="pn-tab-ic"><i data-icon="tv" data-size="22"></i><i class="pn-dot verde" id="aovivo-dot" hidden></i></span>Ao vivo</button>
     <button type="button" role="tab" data-ir="pc"><span class="pn-tab-ic"><i data-icon="pc" data-size="22"></i><i class="pn-dot verde" id="pc-dot" hidden></i></span>PC da casa</button>
     <button type="button" role="tab" data-ir="empresa"><span class="pn-tab-ic"><i data-icon="predio" data-size="22"></i><i class="pn-dot" id="empresa-dot" hidden></i></span>Empresa</button>
     <button type="button" role="tab" data-ir="mais"><span class="pn-tab-ic"><i data-icon="menu" data-size="22"></i></span>Mais</button>
   </nav>
+</div>
+
+<!-- ============================================================ a tela aberta: imagem e controle por toque -->
+<div id="pn-ver" class="pn-ver" hidden>
+  <header class="pn-ver-topo">
+    <button type="button" class="pn-ver-btn" id="pn-ver-voltar" aria-label="Voltar"><i data-icon="esq" data-size="20"></i></button>
+    <div class="pn-ver-tit"><b id="pn-ver-nome"></b><small id="pn-ver-info"></small></div>
+    <button type="button" class="pn-ver-btn" id="pn-ver-som" aria-label="Som"><i data-icon="volume" data-size="20"></i></button>
+    <button type="button" class="pn-ver-btn pn-ver-ctrl" id="pn-ver-ctrl" aria-pressed="false"><i data-icon="mao" data-size="18"></i><span>Mexer</span></button>
+  </header>
+  <div class="pn-ver-palco" id="pn-ver-palco">
+    <div class="pn-ver-zoom" id="pn-ver-zoom"><video id="pn-ver-video" playsinline autoplay muted></video></div>
+    <div class="pn-ver-espera" id="pn-ver-espera">Carregando a imagem…</div>
+    <button type="button" class="pn-ver-1x" id="pn-ver-1x" hidden>1×</button>
+  </div>
+  <!-- PC: o teclado e as teclas que o teclado do iPhone não tem -->
+  <div class="pn-ver-pc" id="pn-ver-pc" hidden>
+    <p class="pn-ver-dica">Toque = clique · segure = botão direito · arraste = arrastar · 2 dedos = rolar · pinça = zoom</p>
+    <div class="pn-ver-teclas">
+      <button type="button" data-tecla="teclado" class="pn-tecla-larga"><i data-icon="teclado" data-size="18"></i>Teclado</button>
+      <button type="button" data-tecla="Escape">Esc</button>
+      <button type="button" data-tecla="Tab">Tab</button>
+      <button type="button" data-tecla="Backspace">⌫</button>
+      <button type="button" data-tecla="Enter">Enter</button>
+      <button type="button" data-tecla="ArrowLeft">←</button>
+      <button type="button" data-tecla="ArrowUp">↑</button>
+      <button type="button" data-tecla="ArrowDown">↓</button>
+      <button type="button" data-tecla="ArrowRight">→</button>
+    </div>
+    <input id="pn-ver-digitar" class="pn-ver-digitar" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="send" aria-label="Digitar na tela">
+  </div>
+  <!-- PS5: os botões do controle -->
+  <div class="pn-ver-pad" id="pn-ver-pad" hidden>
+    <div class="pn-pad-ombros"><button type="button" data-bit="6">L2</button><button type="button" data-bit="4">L1</button><button type="button" data-bit="5">R1</button><button type="button" data-bit="7">R2</button></div>
+    <div class="pn-pad-meio">
+      <div class="pn-pad-cruz">
+        <button type="button" data-bit="12" class="c">▲</button><button type="button" data-bit="14" class="e">◀</button><button type="button" data-bit="15" class="d">▶</button><button type="button" data-bit="13" class="b">▼</button>
+      </div>
+      <div class="pn-pad-centro">
+        <button type="button" data-bit="8">Create</button>
+        <button type="button" data-bit="16" class="ps">PS</button>
+        <button type="button" data-bit="9">Options</button>
+      </div>
+      <div class="pn-pad-acoes">
+        <button type="button" data-bit="3" class="c tri">△</button><button type="button" data-bit="2" class="e qua">□</button><button type="button" data-bit="1" class="d bol">○</button><button type="button" data-bit="0" class="b xis">✕</button>
+      </div>
+    </div>
+  </div>
+  <p class="pn-ver-aviso" id="pn-ver-aviso" hidden></p>
 </div>
 
 <div id="toasts" class="pn-toasts" aria-live="polite"></div>

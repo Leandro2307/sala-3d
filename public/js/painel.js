@@ -8,6 +8,7 @@
 //   Mais       — atalhos (a sala, o /lan, o /jogar), a conexão e sair deste aparelho
 // Pensado no iPhone 13 (390 × 844) em pé, instalado na tela de início.
 import { LanAdmin } from './lan-admin.js';
+import { AoVivo } from './painel-aovivo.js';
 import { icon, hydrateIcons } from './icons.js';
 import { MAPAS, MAPA_PADRAO } from './mapas-dados.js';
 import { DEPARTAMENTOS, IDS_DEPARTAMENTOS, MAX_SALAS, planta, chaveDaTela, rotuloDaTela } from './escritorio.js';
@@ -19,7 +20,7 @@ const params = new URLSearchParams(location.search);
 const SALA = String(params.get('sala') || '').trim().slice(0, 40).toLowerCase().replace(/[^a-z0-9-_]/g, '') || 'principal';
 const CHAVE = 'sala3d-painel'; // { [sala]: passe de dono } — o app instalado no iPhone não vê o que o Safari guardou
 const REMOTO_PC = 'sala3d-remoto-pc';
-const TITULOS = { lan: 'Lan house', pc: 'PC da casa', empresa: 'Empresa', mais: 'Mais' };
+const TITULOS = { lan: 'Lan house', aovivo: 'Ao vivo', pc: 'PC da casa', empresa: 'Empresa', mais: 'Mais' };
 
 // as mesmas listas do formulário da sala (main.js)
 const MODOS = [
@@ -68,7 +69,7 @@ const st = {
   sala: null, // a config pública da sala ('sala')
   lan: null, // o estado da lan house ('lan'), só com ela ligada
   lanDif: 0, // relógio do servidor menos o daqui
-  users: new Map(), // id -> { name, shares: Map(key -> { superficie, titulo }) }
+  users: new Map(), // id -> { name, cam, shares: Map(key -> a tela), streams: Map(streamId -> MediaStream) }
 };
 let socket = null;
 
@@ -116,6 +117,9 @@ const lanAdmin = new LanAdmin({
 const fecharLan = lanAdmin.fechar.bind(lanAdmin);
 lanAdmin.fechar = () => { if (st.tela !== 'lan') fecharLan(); };
 
+// ------------------------------------------------------------------ Ao vivo (painel-aovivo.js)
+const aoVivo = new AoVivo({ socket: () => socket, users: () => st.users, toast });
+
 // ------------------------------------------------------------------ abas de baixo
 function irPara(tela) {
   if (!TITULOS[tela]) return;
@@ -129,6 +133,8 @@ function irPara(tela) {
   if (tela === 'lan' && st.entrou && !lanAdmin.aberto) lanAdmin.abrir();
   if (tela === 'pc') { carregarPcsRemotos(); carregarPs5Remoto(); }
   if (tela === 'empresa') preencherConfig();
+  if (tela === 'aovivo') aoVivo.render();
+  if (tela !== 'aovivo') aoVivo.fechar();
   $(`[data-tela="${tela}"]`)?.scrollTo?.({ top: 0 });
   try { sessionStorage.setItem('sala3d-painel-aba', tela); } catch { /* sem armazenamento */ }
 }
@@ -188,6 +194,7 @@ function entrar(credencial, { doFormulario = false } = {}) {
     if (data.donoPasse) guardarPasse(data.donoPasse);
     st.entrou = true;
     st.users = new Map((data.users || []).filter((u) => !u.oculto).map((u) => [u.id, usuario(u)]));
+    aoVivo.conectar(data.selfId);
     aplicarSala(data.sala);
     aplicarLan(data.lan);
     mostrarApp();
@@ -222,7 +229,8 @@ $('#pn-sair').addEventListener('click', () => {
   socket?.disconnect();
   socket = null;
   mostrarLogin('');
-  toast('Pronto: este aparelho não entra mais sozinho como dono.', 'success', 5000);
+  // recomeça do zero (a conexão de imagem, rtc.js, ficava presa à conexão antiga)
+  setTimeout(() => location.reload(), 50);
 });
 
 // ------------------------------------------------------------------ conexão
@@ -245,30 +253,39 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ------------------------------------------------------------------ o que chega da sala
-const usuario = (u) => ({ name: u.name, shares: new Map((u.shares || []).map((sh) => [sh.key, { superficie: sh.superficie ?? null, titulo: sh.titulo ?? null }])) });
+const usuario = (u) => ({ name: u.name, cam: u.cam || null, shares: new Map((u.shares || []).map((sh) => [sh.key, { ...sh }])), streams: new Map() });
 function ouvir(s) {
   s.on('sala', (cfg) => aplicarSala(cfg));
   s.on('lan', (e) => aplicarLan(e));
   s.on('user-joined', (u) => {
     if (u?.oculto) return;
     st.users.set(u.id, usuario(u));
+    aoVivo.entrou(u.id);
     if (st.tela === 'pc') carregarPcsRemotos();
   });
   s.on('user-left', ({ id } = {}) => {
     if (!st.users.delete(id)) return;
+    aoVivo.saiu(id);
     if (st.tela === 'pc') carregarPcsRemotos();
   });
-  s.on('user-update', ({ id, name, oculto } = {}) => {
+  s.on('user-update', (m = {}) => {
+    const { id, name, oculto } = m;
     const u = st.users.get(id);
     // o Visitante do /jogar fez o login: passa a contar (ainda sem telas)
-    if (!u && oculto === false) return st.users.set(id, { name: name || '', shares: new Map() });
+    if (!u && oculto === false) {
+      st.users.set(id, { name: name || '', cam: null, shares: new Map(), streams: new Map() });
+      return aoVivo.entrou(id);
+    }
     if (u && name) u.name = name;
+    if (u && 'cam' in m) u.cam = m.cam || null;
   });
-  s.on('share-update', ({ id, key, gone, titulo, superficie } = {}) => {
+  s.on('share-update', (m = {}) => {
+    const { id, key, gone } = m;
     const u = st.users.get(id);
     if (!u || typeof key !== 'string') return;
     if (gone) u.shares.delete(key);
-    else u.shares.set(key, { superficie: superficie ?? u.shares.get(key)?.superficie ?? null, titulo: titulo ?? null });
+    else u.shares.set(key, { ...u.shares.get(key), ...m, superficie: m.superficie ?? u.shares.get(key)?.superficie ?? null });
+    aoVivo.mudou(id, key, !!gone);
     renderRemoto();
   });
   s.on('hub-mudou', () => { if (st.tela === 'pc') carregarPcsRemotos(); });
