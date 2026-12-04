@@ -19,6 +19,8 @@ const ORDEM = ['ps5', 'pc'];
 const FUSO = 'America/Sao_Paulo';
 const TESTE_PRESETS = [0, 1, 2, 3, 5, 10, 15];
 // o "Tempo" do Liberar: 'novo' é sem fim (até alguém novo chegar para testar), 'Nm' minutos, o resto horas
+// os campos onde se escreve o nome de uma conta: completam com as contas do banco (ligarSugestoes)
+const CAMPOS_CONTA = new Set(['conta', 'pac-conta', 'hrs-conta', 'transf-para', 'teste-conta', 'sav-conta']);
 const TEMPOS = [['novo', 'Até alguém novo'], ['2m', '2 min'], ['5m', '5 min'], ['15m', '15 min'], ['30m', '30 min'], ['1', '1 h'], ['2', '2 h'], ['3', '3 h'], ['4', '4 h'], ['6', '6 h'], ['8', '8 h']];
 const PAINEL_MS = 15_000; // de quanto em quanto tempo a agenda e o resto voltam do servidor com o modal aberto
 
@@ -52,12 +54,14 @@ export class LanAdmin {
     this.jogos = null; // os jogos do PC da casa (para o Liberar no PC)
     this.testeTimer = 0;
     this.ocupado = false;
+    this.ligarSugestoes();
 
     this.$('#lanadm-fechar').addEventListener('click', () => this.fechar());
     this.el.addEventListener('click', (e) => { if (e.target === this.el) this.fechar(); });
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !this.aberto) return;
       e.stopImmediatePropagation();
+      if (this.sug?.lista.length) return this.fecharSugestoes(); // a lista de contas aberta: o Esc fecha só ela
       // com o Transferir aberto, o Esc fecha só ele
       if (this.transf) return this.acao('transf-fechar', {});
       this.fechar();
@@ -154,6 +158,115 @@ export class LanAdmin {
     });
   }
 
+  // ---------------------------------------------------------------- contas do banco
+  // Os campos de conta (Liberar, Pacote, Horas, Transferir, Saves, teste grátis): enquanto o dono digita,
+  // uma lista com as 10 contas do banco que começam com o que foi escrito (pedido do usuário, 2026-12-04:
+  // "Ro ai puxa os 10 que começam com Ro"). Setas escolhem, Enter ou Tab põem no campo, Esc fecha; os
+  // "Na sala agora" continuam.
+  ligarSugestoes() {
+    const corpo = this.$('.lanadm-corpo');
+    this.sug = { input: null, lista: [], ativa: -1, seq: 0, timer: 0, caixa: null };
+    const caixa = document.createElement('div');
+    caixa.className = 'lanadm-sug';
+    caixa.hidden = true;
+    caixa.setAttribute('role', 'listbox');
+    document.body.appendChild(caixa); // por cima do painel (position: fixed)
+    this.sug.caixa = caixa;
+    // o clique escolhe sem tirar o foco do campo
+    caixa.addEventListener('mousedown', (e) => {
+      const b = e.target.closest('[data-sug]');
+      if (!b) return;
+      e.preventDefault();
+      this.escolherSugestao(Number(b.dataset.sug));
+    });
+    corpo.addEventListener('input', (e) => {
+      if (!CAMPOS_CONTA.has(e.target.name)) return;
+      if (this.sug.escolhendo) return;
+      this.sug.input = e.target;
+      clearTimeout(this.sug.timer);
+      this.sug.timer = setTimeout(() => this.buscarSugestoes(e.target), 150);
+    });
+    corpo.addEventListener('focusin', (e) => {
+      if (CAMPOS_CONTA.has(e.target.name) && e.target.value.trim()) { this.sug.input = e.target; this.buscarSugestoes(e.target); }
+    });
+    corpo.addEventListener('focusout', (e) => {
+      if (e.target === this.sug.input) setTimeout(() => { if (document.activeElement !== this.sug.input) this.fecharSugestoes(); }, 120);
+    });
+    corpo.addEventListener('scroll', () => this.posicionarSugestoes(), { passive: true });
+    addEventListener('resize', () => this.posicionarSugestoes());
+    // antes do Enter de cada campo (que manda o formulário): com uma conta marcada na lista, o Enter só a escolhe
+    corpo.addEventListener('keydown', (e) => {
+      const s = this.sug;
+      if (e.target !== s.input || !s.lista.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const n = s.lista.length;
+        s.ativa = e.key === 'ArrowDown' ? (s.ativa + 1) % n : (s.ativa - 1 + n) % n;
+        this.desenharSugestoes();
+      } else if ((e.key === 'Enter' || e.key === 'Tab') && s.ativa >= 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.escolherSugestao(s.ativa);
+      }
+    }, true);
+  }
+
+  async buscarSugestoes(input) {
+    const prefixo = input.value.trim().toLowerCase();
+    const seq = ++this.sug.seq;
+    if (!prefixo) return this.fecharSugestoes();
+    const r = await this.emitir('lan-contas-buscar', { prefixo });
+    if (seq !== this.sug.seq || input !== this.sug.input || document.activeElement !== input) return;
+    // a conta já escrita inteira (e só ela): nada a sugerir
+    const lista = (r?.ok && Array.isArray(r.contas) ? r.contas : []).filter((c) => typeof c === 'string');
+    this.sug.lista = lista.length === 1 && lista[0] === prefixo ? [] : lista;
+    this.sug.ativa = -1;
+    this.sug.prefixo = prefixo;
+    this.desenharSugestoes();
+  }
+
+  desenharSugestoes() {
+    const { caixa, lista, ativa, prefixo = '' } = this.sug;
+    if (!lista.length || !this.sug.input?.isConnected) { caixa.hidden = true; caixa.innerHTML = ''; return; }
+    caixa.innerHTML = lista.map((c, i) => `<button type="button" role="option" data-sug="${i}" aria-selected="${i === ativa}"${i === ativa ? ' class="on"' : ''}><b>${esc(c.slice(0, prefixo.length))}</b>${esc(c.slice(prefixo.length))}</button>`).join('');
+    caixa.hidden = false;
+    this.posicionarSugestoes();
+    caixa.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  posicionarSugestoes() {
+    const { caixa, input } = this.sug || {};
+    if (!caixa || caixa.hidden) return;
+    if (!input?.isConnected) return this.fecharSugestoes();
+    const r = input.getBoundingClientRect();
+    const baixo = innerHeight - r.bottom;
+    Object.assign(caixa.style, { left: `${r.left}px`, width: `${r.width}px` });
+    // sem espaço embaixo: abre para cima
+    if (baixo < 240 && r.top > baixo) Object.assign(caixa.style, { top: '', bottom: `${innerHeight - r.top + 4}px` });
+    else Object.assign(caixa.style, { top: `${r.bottom + 4}px`, bottom: '' });
+  }
+
+  escolherSugestao(i) {
+    const { input, lista } = this.sug;
+    const nome = lista[i];
+    if (!input || !nome) return;
+    input.value = nome;
+    this.sug.escolhendo = true;
+    try { input.dispatchEvent(new Event('input', { bubbles: true })); } finally { this.sug.escolhendo = false; }
+    this.fecharSugestoes();
+    input.focus();
+  }
+
+  fecharSugestoes() {
+    if (!this.sug) return;
+    clearTimeout(this.sug.timer);
+    this.sug.seq++;
+    this.sug.lista = [];
+    this.sug.ativa = -1;
+    this.sug.caixa.hidden = true;
+    this.sug.caixa.innerHTML = '';
+  }
+
   $(sel) { return this.el.querySelector(sel); }
   get aberto() { return !this.el.hidden; }
   cfg() { return { ligada: false, abre: 8, fecha: 24, testeMin: 2, ...(this.salaDe()?.lanhouse || {}) }; }
@@ -176,6 +289,7 @@ export class LanAdmin {
 
   fechar() {
     this.el.hidden = true;
+    this.fecharSugestoes();
     this.mostrarDicaLt(null);
     clearInterval(this.relogio);
     clearInterval(this.recarga);

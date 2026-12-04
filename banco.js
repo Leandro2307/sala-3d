@@ -352,6 +352,17 @@ async function lerConta(nome) {
   return linhas.length ? { nome, senhaHash: linhas[0].senha_hash } : null;
 }
 
+// até n contas que começam com "prefixo" (já em minúsculas), em ordem alfabética: o painel da lan house
+// completa o nome enquanto o dono digita
+async function buscarContas(prefixo, n = 10) {
+  const p = String(prefixo || '');
+  if (!p) return [];
+  if (!pool) return Object.keys(contasArq.mapa).filter((x) => x.startsWith(p)).sort().slice(0, n);
+  const esc = p.replace(/[\\%_]/g, (c) => '\\' + c); // o % e o _ do nome valem como letra
+  const [linhas] = await pool.query('SELECT nome FROM sala3d_contas WHERE nome LIKE ? ORDER BY nome LIMIT ?', [`${esc}%`, n]);
+  return linhas.map((l) => l.nome);
+}
+
 // false se o nome já existe
 async function criarConta(nome, senhaHash) {
   if (!pool) {
@@ -563,4 +574,4 @@ async function encerrar() {
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, buscarContas, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, encerrar };

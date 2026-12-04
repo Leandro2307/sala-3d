@@ -2296,6 +2296,19 @@ function attachSockets(io) {
       }
     });
     // lan house: o dono põe ou tira horas do banco de horas de uma conta (lanhouse.js darHoras)
+    // os campos de conta do painel da lan house: as 10 contas do banco que começam com o que o dono digitou
+    socket.on('lan-contas-buscar', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false });
+      const prefixo = String(obj(msg).prefixo ?? '').trim().replace(/\s+/g, ' ').toLowerCase().slice(0, 20);
+      if (!prefixo) return r({ ok: true, contas: [] });
+      try {
+        r({ ok: true, contas: await banco.buscarContas(prefixo, 10) });
+      } catch (err) {
+        console.warn('[lan] buscando contas', err.message);
+        r({ ok: false });
+      }
+    });
     socket.on('lan-horas', async (msg, ack) => {
       const r = resposta(ack);
       if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala mexe no banco de horas.' });
