@@ -385,7 +385,13 @@ export class SavesPs5 {
       await this.tocar(BIT_O, 900);
     } else {
       const t = this.telaDaBarra(await this.lerBarra());
-      if (t) { this.log(`sem atalho: a tela já é "${t}"`); return false; }
+      if (t) {
+        // um menu já aberto (de antes, ou o teste): anda pela linha marcada até o item, sem ler a tela inteira
+        this.log(`atalho pelo menu: a tela já é "${t}"`);
+        if (!(await this.menuJogoPelaBarra())) { this.log('sem atalho: não cheguei ao menu Jogo pela linha marcada'); return false; }
+        try { await this.escolherNoMenuJogo(tipo); } catch { return false; }
+        return this.chegouNaLista(tipo);
+      }
       this.log(`atalho: Options ↓ ✕ ${tipo === 'salvar' ? '✕' : '↓ ✕'}`);
       await this.tocar(BIT_OPTIONS, 1000);
       await this.tocar(BIT_BAIXO, 350);
@@ -393,6 +399,10 @@ export class SavesPs5 {
     }
     if (tipo === 'carregar') await this.tocar(BIT_BAIXO, 350);
     await this.tocar(BIT_X, 1000);
+    return this.chegouNaLista(tipo);
+  }
+
+  async chegouNaLista(tipo) {
     try {
       await this.esperarLista(tipo, 7000);
       return true;
@@ -400,6 +410,21 @@ export class SavesPs5 {
       this.log(`o atalho não chegou à lista de ${tipo}: vai lendo a tela`);
       return false;
     }
+  }
+
+  // de uma lista ou da pausa até o menu Jogo só pela linha marcada (~1 s cada); false = outra coisa na tela
+  async menuJogoPelaBarra() {
+    for (let i = 0; i < 8; i++) {
+      const b = await this.lerBarra();
+      const t = this.telaDaBarra(b);
+      if (t === 'menu-jogo') return true;
+      if (t === 'lista') { await this.tocar(BIT_O, 800); continue; }
+      if (t !== 'pausa') return false;
+      const s = sem(b.t);
+      if (/^\W*jogo/.test(s)) { await this.tocar(BIT_X, 800); continue; }
+      await this.tocar(/mapa/.test(s) ? BIT_BAIXO : BIT_CIMA);
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------- o que o servidor pede
@@ -508,7 +533,8 @@ export class SavesPs5 {
     for (let i = 0; i < 8; i++) {
       let tela = this.telaDaBarra(await this.lerBarra());
       if (!tela) tela = (await this.estrela()) ? 'jogo' : (await this.qualTela()).tela;
-      if (tela === 'jogo') return;
+      if (tela === 'jogo') { this.log('menu fechado'); return; }
+      this.log(`fechando o menu (${tela})`);
       await this.tocar(tela === 'pausa' ? BIT_OPTIONS : BIT_O, 700);
     }
   }
