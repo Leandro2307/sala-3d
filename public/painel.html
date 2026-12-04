@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<title>Painel do dono · Sala 3D</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<!-- app instalado (PWA): o painel do dono em pé, com o ícone da sala (ver painel.webmanifest) -->
+<link rel="manifest" href="/painel.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Painel">
+<meta name="format-detection" content="telephone=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<!-- os mesmos componentes da sala (botões, chaves, seções, a lan house do dono) e, por cima, o jeito do celular -->
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/painel.css">
+</head>
+<body class="pn">
+
+<!-- ============================================================ entrar (senha de dono) -->
+<div id="pn-login" class="pn-login">
+  <div class="pn-login-card">
+    <span class="pn-login-logo"><i data-icon="settings" data-size="28"></i></span>
+    <h1>Painel do dono</h1>
+    <p class="pn-login-sub">Lan house, PC da casa e Empresa direto do celular.</p>
+    <form id="pn-login-form" autocomplete="on">
+      <input type="text" name="usuario" value="dono" autocomplete="username" hidden>
+      <label class="field"><span>Senha de dono</span><input type="password" name="senha" maxlength="100" autocomplete="current-password" enterkeyhint="go" required></label>
+      <button type="submit" class="primary block pn-grande" id="pn-login-btn">Entrar</button>
+      <p class="pn-login-erro" id="pn-login-erro" role="alert"></p>
+    </form>
+    <div class="pn-instalar" id="pn-instalar" hidden>
+      <i data-icon="instalar" data-size="18"></i>
+      <span>Para virar app no iPhone: toque em <b>Compartilhar</b> <span class="pn-ios-share" aria-hidden="true"></span> e depois em <b>Adicionar à Tela de Início</b>.</span>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ o app -->
+<div id="pn-app" class="pn-app" hidden>
+  <header class="pn-topo">
+    <div class="pn-topo-tit">
+      <h1 id="pn-titulo">Lan house</h1>
+      <small id="pn-conexao" class="pn-conexao"><i></i><span>Conectando…</span></small>
+    </div>
+  </header>
+
+  <main class="pn-telas">
+    <!-- -------------------------------------------------- Lan house (o mesmo do modal da sala, lan-admin.js) -->
+    <section class="pn-tela pn-tela-lan" data-tela="lan">
+      <div id="lanadm" hidden>
+        <div class="lanadm-card">
+          <header class="lanadm-head">
+            <span class="lanadm-logo"><i data-icon="gamepad" data-size="22"></i></span>
+            <div class="lanadm-tit">
+              <h2 id="lanadm-titulo">Lan house</h2>
+              <small id="lanadm-sub">Carregando…</small>
+            </div>
+            <label class="lanadm-liga">
+              <span id="lanadm-liga-txt">Desligada</span>
+              <input type="checkbox" class="switch" id="lanadm-ligada">
+            </label>
+            <button type="button" class="icon-btn" id="lanadm-fechar" aria-label="Fechar" hidden><i data-icon="x"></i></button>
+          </header>
+          <nav class="lanadm-abas" role="tablist">
+            <button type="button" role="tab" data-aba="agora" aria-selected="true"><i data-icon="play" data-size="16"></i>Agora</button>
+            <button type="button" role="tab" data-aba="liberar"><i data-icon="mais" data-size="16"></i>Liberar</button>
+            <button type="button" role="tab" data-aba="pacote"><i data-icon="moeda" data-size="16"></i>Pacote</button>
+            <button type="button" role="tab" data-aba="horas"><i data-icon="relogio" data-size="16"></i>Horas</button>
+            <button type="button" role="tab" data-aba="agenda"><i data-icon="calendario" data-size="16"></i>Agenda</button>
+            <button type="button" role="tab" data-aba="jogadores"><i data-icon="users" data-size="16"></i>Jogadores</button>
+            <button type="button" role="tab" data-aba="saves"><i data-icon="console" data-size="16"></i>Saves</button>
+            <button type="button" role="tab" data-aba="ajustes"><i data-icon="settings" data-size="16"></i>Ajustes</button>
+          </nav>
+          <div class="lanadm-corpo">
+            <section data-aba-corpo="agora"></section>
+            <section data-aba-corpo="liberar" hidden></section>
+            <section data-aba-corpo="pacote" hidden></section>
+            <section data-aba-corpo="horas" hidden></section>
+            <section data-aba-corpo="agenda" hidden></section>
+            <section data-aba-corpo="jogadores" hidden></section>
+            <section data-aba-corpo="saves" hidden></section>
+            <section data-aba-corpo="ajustes" hidden></section>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------- PC da casa a distância (Empresa → "PC da casa a distância") -->
+    <section class="pn-tela pn-rola" data-tela="pc" hidden>
+      <p class="pn-intro">Daqui você põe no ar a tela do PC que fica na casa (o liberado com <code>/tela liberar</code>). Vale na hora.</p>
+      <label class="field"><span>PC</span><select id="remoto-pc" class="pn-select"><option value="">Procurando…</option></select></label>
+      <div class="remoto-linhas pn-remoto">
+        <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="monitores" data-size="16"></i></span><span><b>Tela 1</b><small>O monitor principal pela placa, com áudio e controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="tela" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="tela" data-acao="parar">Parar</button></span></div>
+        <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="monitores" data-size="16"></i></span><span><b>Tela 2</b><small>O segundo monitor pela placa, junto com a Tela 1, com controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="tela2" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="tela2" data-acao="parar">Parar</button></span></div>
+        <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="pc" data-size="16"></i></span><span><b>PC direto</b><small>Pela placa de vídeo, 60 qps, com controle</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="pc" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="pc" data-acao="parar">Parar</button></span></div>
+        <div class="remoto-linha"><span class="sala-bloco-ic"><i data-icon="gamepad" data-size="16"></i></span><span><b>PS5 direto</b><small>Acorda o PS5 e põe na sala</small></span><span class="remoto-acoes"><button type="button" class="primary small" data-remoto="ps5" data-acao="ligar">Ligar</button><button type="button" class="secondary small" data-remoto="ps5" data-acao="parar">Parar</button></span></div>
+      </div>
+      <p class="pn-status" id="remoto-status" role="status"></p>
+      <p class="pn-noar" id="remoto-noar"></p>
+      <!-- o "Agora" do PS5 direto do PC escolhido, quando ele está no ar -->
+      <div class="remoto-ps5" id="remoto-ps5" hidden></div>
+    </section>
+
+    <!-- -------------------------------------------------- Empresa (a sala da empresa: o mesmo formulário da sala) -->
+    <section class="pn-tela pn-rola" data-tela="empresa" hidden>
+      <div class="sala-resumo" id="sala-resumo"></div>
+      <form id="sala-config" autocomplete="off">
+        <details class="aj-sec" name="empresa">
+          <summary><span class="aj-ic"><i data-icon="predio" data-size="18"></i></span><span class="aj-tit"><b>Nome, logo e comunicado</b><small>O que aparece no topo e na recepção</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
+          <div class="aj-corpo">
+            <label class="field"><span>Nome da empresa</span><input name="empresa" maxlength="40" placeholder="Aparece no topo da sala"></label>
+            <div class="field">
+              <span>Logo da empresa <small class="opt">(recepção, telas livres e topo da tela)</small></span>
+              <div class="photo-row">
+                <div class="logo-prev" id="logo-prev"><small>Sem logo</small></div>
+                <div class="photo-acts">
+                  <button type="button" class="secondary small" id="logo-pick"><i data-icon="camera" data-size="16"></i>Escolher imagem</button>
+                  <button type="button" class="ghost-btn small" id="logo-clear" hidden>Tirar o logo</button>
+                </div>
+                <input type="file" id="logo-file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+              </div>
+              <small class="hint">PNG com fundo transparente fica melhor. Vale depois do “Salvar para todos”.</small>
+            </div>
+            <label class="field"><span>Comunicado <small class="opt">(faixa no topo para todo mundo)</small></span><textarea name="aviso" maxlength="200" rows="3" placeholder="Ex.: Reunião geral às 15h na sala de Reunião"></textarea></label>
+          </div>
+        </details>
+        <details class="aj-sec" name="empresa">
+          <summary><span class="aj-ic"><i data-icon="mapa" data-size="18"></i></span><span class="aj-tit"><b>Mapa e ambiente</b><small>O mundo em volta, o prédio e os departamentos</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
+          <div class="aj-corpo">
+            <div class="field">
+              <span>Mapa <small class="opt">(o mundo em volta do prédio)</small></span>
+              <div class="modulos" id="sala-mapas"></div>
+            </div>
+            <div class="field">
+              <span>Ambiente</span>
+              <div class="modulos" id="sala-modulos"></div>
+              <small class="hint" id="deptos-hint" hidden>Marque os departamentos da empresa: cada um vira uma sala com a cara do setor, dos dois lados de um corredor, com a recepção na entrada.</small>
+              <div class="deptos" id="sala-deptos" hidden></div>
+              <label class="toggle-row compact" id="campo-privacidade" hidden>
+                <span><b>Salas à prova de som</b><small>Dentro de um departamento, só quem está na mesma sala ouve a conversa</small></span>
+                <input type="checkbox" name="privacidade" class="switch">
+              </label>
+            </div>
+          </div>
+        </details>
+        <details class="aj-sec" name="empresa">
+          <summary><span class="aj-ic"><i data-icon="tv" data-size="18"></i></span><span class="aj-tit"><b>Telas e placar</b><small>Sites fixos nas telas e o placar de metas</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
+          <div class="aj-corpo">
+            <div class="field">
+              <span>Páginas nas telas <small class="opt">(um site aberto direto na tela, sem compartilhar)</small></span>
+              <div class="paginas-linhas" id="paginas-linhas"></div>
+              <button type="button" class="chip-btn" id="pagina-add">+ Página numa tela</button>
+              <small class="hint">As telas são as do ambiente marcado acima. Site que pede login precisa estar logado no navegador de cada um.</small>
+            </div>
+            <div class="field" id="placar-editor" hidden>
+              <span>Placar de metas <small class="opt">(Sala Comercial)</small></span>
+              <input name="placarTitulo" maxlength="40" placeholder="Título — ex.: Metas de outubro">
+              <div class="placar-linhas" id="placar-linhas"></div>
+              <button type="button" class="chip-btn" id="placar-add">+ Pessoa no placar</button>
+              <small class="hint">Vendido e meta em números (ex.: 15000). Até 12 pessoas — o placar ordena pelo % da meta.</small>
+            </div>
+          </div>
+        </details>
+        <details class="aj-sec" name="empresa">
+          <summary><span class="aj-ic"><i data-icon="gamepad" data-size="18"></i></span><span class="aj-tit"><b>Jogos e diversão</b><small>O que fica ligado na sala</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
+          <div class="aj-corpo">
+            <div class="field">
+              <span class="field-linha">Jogos e diversão <span><button type="button" class="chip-btn" data-todos="1">Todos</button> <button type="button" class="chip-btn" data-todos="0">Nenhum</button></span></span>
+              <div class="jogos-lista" id="sala-jogos"></div>
+            </div>
+          </div>
+        </details>
+        <details class="aj-sec" name="empresa">
+          <summary><span class="aj-ic"><i data-icon="lock" data-size="18"></i></span><span class="aj-tit"><b>Acesso e senhas</b><small>Salas ao vivo, senha de entrada, gestores e dono</small></span><i data-icon="chevron" data-size="16" class="aj-seta"></i></summary>
+          <div class="aj-corpo">
+            <label class="toggle-row compact">
+              <span><b>Aparecer nas salas ao vivo</b><small>Mostra a sala e quem está nela na tela de entrada (com senha, só a quantidade)</small></span>
+              <input type="checkbox" name="listada" class="switch">
+            </label>
+            <div class="sala-bloco">
+              <div class="sala-bloco-topo">
+                <span class="sala-bloco-ic"><i data-icon="lock" data-size="16"></i></span>
+                <span><b>Senha para entrar</b><small id="entrada-status">Sala aberta: qualquer um com o link entra.</small></span>
+              </div>
+              <div class="senha-linha">
+                <input type="password" name="entrada" maxlength="100" autocomplete="new-password" placeholder="Nova senha (4+ caracteres)">
+                <button type="button" class="secondary small" id="entrada-salvar">Pôr senha</button>
+              </div>
+              <button type="button" class="ghost-btn small" id="entrada-tirar" hidden>Tirar a senha e abrir a sala</button>
+            </div>
+            <div class="sala-bloco">
+              <div class="sala-bloco-topo">
+                <span class="sala-bloco-ic"><i data-icon="users" data-size="16"></i></span>
+                <span><b>Senha de gestor</b><small id="gestor-status">Sem senha: só você recebe os alertas da equipe.</small></span>
+              </div>
+              <div class="senha-linha">
+                <input type="password" name="gestorSenha" maxlength="100" autocomplete="new-password" placeholder="Senha dos gestores (4+)">
+                <button type="button" class="secondary small" id="gestor-salvar">Criar</button>
+              </div>
+              <button type="button" class="ghost-btn small" id="gestor-tirar" hidden>Tirar a senha de gestor</button>
+            </div>
+            <div class="sala-bloco">
+              <div class="sala-bloco-topo">
+                <span class="sala-bloco-ic"><i data-icon="settings" data-size="16"></i></span>
+                <span><b>Trocar a senha de dono</b><small>Os outros aparelhos de dono pedem a senha nova.</small></span>
+              </div>
+              <div class="senha-linha">
+                <input type="password" name="nova" minlength="6" maxlength="100" autocomplete="new-password" placeholder="Nova senha (6+ caracteres)">
+                <button type="button" class="secondary small" id="sala-trocar">Trocar</button>
+              </div>
+            </div>
+          </div>
+        </details>
+        <div class="pn-salvar" id="pn-salvar">
+          <button type="submit" class="primary block pn-grande sala-salvar">Salvar para todos</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- -------------------------------------------------- Mais: atalhos, a conexão e sair -->
+    <section class="pn-tela pn-rola" data-tela="mais" hidden>
+      <div class="pn-lista">
+        <a class="pn-item" href="/" target="_blank" rel="noopener"><span class="aj-ic"><i data-icon="salas" data-size="18"></i></span><span><b>Abrir a sala</b><small>O mundo 3D da sala principal</small></span><i data-icon="chevron" data-size="16" class="pn-item-seta"></i></a>
+        <a class="pn-item" href="/lan" target="_blank" rel="noopener"><span class="aj-ic"><i data-icon="calendario" data-size="18"></i></span><span><b>Página de aluguel</b><small>O /lan que os clientes usam para alugar</small></span><i data-icon="chevron" data-size="16" class="pn-item-seta"></i></a>
+        <a class="pn-item" href="/jogar" target="_blank" rel="noopener"><span class="aj-ic"><i data-icon="gamepad" data-size="18"></i></span><span><b>Jogar</b><small>O modo jogo (o dono joga sem aluguel)</small></span><i data-icon="chevron" data-size="16" class="pn-item-seta"></i></a>
+      </div>
+      <div class="pn-lista">
+        <div class="pn-item pn-item-info"><span class="aj-ic"><i data-icon="sync" data-size="18"></i></span><span><b>Conexão</b><small id="pn-info-conexao">—</small></span></div>
+      </div>
+      <button type="button" class="secondary block pn-grande pn-sair" id="pn-sair"><i data-icon="leave" data-size="18"></i>Sair deste aparelho</button>
+      <p class="pn-rodape">Sair apaga a entrada de dono só deste aparelho. A senha continua a mesma.</p>
+    </section>
+  </main>
+
+  <nav class="pn-tabbar" role="tablist">
+    <button type="button" role="tab" data-ir="lan" aria-selected="true"><span class="pn-tab-ic"><i data-icon="gamepad" data-size="22"></i><i class="pn-dot" id="lan-dot" hidden></i></span>Lan house</button>
+    <button type="button" role="tab" data-ir="pc"><span class="pn-tab-ic"><i data-icon="pc" data-size="22"></i><i class="pn-dot verde" id="pc-dot" hidden></i></span>PC da casa</button>
+    <button type="button" role="tab" data-ir="empresa"><span class="pn-tab-ic"><i data-icon="predio" data-size="22"></i><i class="pn-dot" id="empresa-dot" hidden></i></span>Empresa</button>
+    <button type="button" role="tab" data-ir="mais"><span class="pn-tab-ic"><i data-icon="menu" data-size="22"></i></span>Mais</button>
+  </nav>
+</div>
+
+<div id="toasts" class="pn-toasts" aria-live="polite"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script type="module" src="/js/painel.js"></script>
+</body>
+</html>

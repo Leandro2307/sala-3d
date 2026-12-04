@@ -276,6 +276,12 @@ app.get('/jogar', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(paginaLeve('jogar.html', '/js/jogar.js'));
 });
+// Painel do dono no celular (public/painel.html, pedido de 2026-12-04): a lan house e a Empresa (com o PC da casa
+// a distância) em pé, como app instalado (PWA), sem o mundo 3D
+app.get('/painel', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.type('html').send(paginaLeve('painel.html', '/js/painel.js'));
+});
 app.get(['/', '/index.html'], (req, res) => {
   res.set('Cache-Control', 'no-cache');
   if (ehTV(req)) return mandarTV(res);
@@ -1829,6 +1835,7 @@ function attachSockets(io) {
       }
       // um só se mexeu: ele não precisa da própria posição. As abas antigas recebem 'state'.
       const fora = room.mudou.size === 1 ? [quem.id] : [];
+      fora.push(`${room.id}:painel`); // o painel do dono no celular não desenha os bonecos
       if (room.legado) fora.push(`${room.id}:legado`);
       room.mudou.clear();
       io.to(room.id).except(fora).volatile.emit('states', lote);
@@ -1874,7 +1881,11 @@ function attachSockets(io) {
       // que alguém a liga na conta pelo celular (ver 'tv-codigo' e /lan/tv)
       // o /jogar também entra sem conta enquanto a pessoa faz o login ("Visitante"): o teste da conexão com o PC do
       // jogo já roda nesse tempo. Não joga nada (podeJogarLan pede a conta); o 'lan-entrar' o transforma na conta
-      const visita = !contaLan && data?.visita === true;
+      // o painel do dono no celular (public/painel.html, pedido de 2026-12-04): entra sem conta, oculto como o
+      // Visitante, já como dono (o passe de dono que o app guardou ou a senha de dono), sem a senha de entrada da
+      // sala e sem receber as posições dos bonecos (não desenha o mundo)
+      const painel = !contaLan && data?.painel === true;
+      const visita = !contaLan && (data?.visita === true || painel);
       const tvSemConta = !contaLan && data?.tv === true && !visita;
       // a imagem do PS5 atrás do login do /jogar (tv.js ?fundo=1) é a TV sem conta, mas não é ninguém: oculta
       const fundoDoLogin = tvSemConta && data?.fundo === true;
@@ -1883,13 +1894,27 @@ function attachSockets(io) {
         return ack?.({ erro: 'conta' });
       }
       const escrito = cleanText(data?.name, 20).replace(/\s+/g, ' ').trim();
-      const nome = tvSemConta ? 'TV' : visita ? 'Visitante' : escrito.toLowerCase() === contaLan ? escrito : contaLan;
+      const nome = tvSemConta ? 'TV' : painel ? 'Painel do dono' : visita ? 'Visitante' : escrito.toLowerCase() === contaLan ? escrito : contaLan;
       // configuração da sala e carteira vêm do banco: espera antes de entrar
       const sala = getRoom(roomId);
       await Promise.all([carregarSala(sala), contaLan ? carregarCarteira(nome) : null]);
       if (!socket.connected) return;
-      // sala com senha: só entra com o passe (ver /sala-acesso)
-      if (!passeValido(sala, data?.passe)) {
+      if (painel) {
+        const erro = (e, extra = {}) => {
+          entrando = false;
+          ack?.({ erro: e, ...extra });
+        };
+        if (!sala.senhaHash) return erro('sem-dono');
+        if (data.donoPasse !== undefined) {
+          // o passe guardado não gasta tentativa (como no 'sala-entrar'); vencido: a senha de dono mudou
+          if (!passeDoPapelValido(sala, 'dono', data.donoPasse)) return erro('vencido');
+        } else {
+          if (!podeTentar(ipDe())) return erro('dono', { texto: 'Muitas tentativas. Espere alguns minutos.' });
+          if (!senhaValida(data.donoSenha) || !confereSenha(data.donoSenha, sala.senhaHash)) return erro('dono', { texto: 'Senha de dono errada.' });
+        }
+        dono = true;
+      } else if (!passeValido(sala, data?.passe)) {
+        // sala com senha: só entra com o passe (ver /sala-acesso)
         entrando = false;
         return ack?.({ erro: 'senha' });
       }
@@ -1933,6 +1958,7 @@ function attachSockets(io) {
       user.moedas = saldoDe(user.name);
       room.users.set(socket.id, user);
       socket.join(roomId);
+      if (painel) socket.join(`${roomId}:painel`);
       // aba aberta antes do lote de posições (join sem proto): não entende o 'states' e continua
       // recebendo um 'state' por posição. Só existe para a passagem de versão.
       if (!data?.proto) {
@@ -1957,6 +1983,7 @@ function attachSockets(io) {
         passe: room.entradaHash ? passeDa(room) : null,
         versao: VERSAO,
         lan: estadoLan(room),
+        donoPasse: painel ? passeDoPapel(room, 'dono') : undefined, // o painel do dono guarda e volta sem a senha
       });
       socket.to(roomId).emit('user-joined', publicUser(user));
       if (user.conta) avisarLan(room);

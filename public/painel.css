@@ -1,0 +1,251 @@
+/* Painel do dono no celular (painel.html, painel.js). Por cima do style.css da sala: o mesmo visual, com o jeito
+   de app em pé — topo e abas fixos, o meio rolando, alvos de toque maiores e as áreas seguras do iPhone (o
+   entalhe em cima, a barra de gestos embaixo). Pensado no iPhone 13 (390 × 844). */
+
+.pn {
+  --pn-topo: env(safe-area-inset-top, 0px);
+  --pn-baixo: env(safe-area-inset-bottom, 0px);
+  font-size: 15px;
+  background:
+    radial-gradient(120% 50% at 0% 0%, rgba(110, 231, 200, 0.07), transparent 60%),
+    radial-gradient(90% 40% at 100% 0%, rgba(167, 139, 250, 0.07), transparent 60%),
+    var(--bg);
+}
+/* o iPhone dá zoom em campo com letra menor que 16 px */
+.pn input:not([type="checkbox"], [type="radio"], [type="range"]), .pn select, .pn textarea { font-size: 16px; }
+.pn textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+  resize: vertical;
+}
+.pn button { touch-action: manipulation; }
+.pn .primary.small, .pn .secondary.small { height: 40px; padding: 0 14px; font-size: 14px; }
+.pn .pn-grande { height: 50px; font-size: 16px; font-weight: 700; border-radius: 14px; }
+.pn .pn-select, .pn .field select {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--text);
+}
+
+/* ------------------------------------------------------------ entrar */
+.pn-login {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--pn-topo) + 24px) 20px calc(var(--pn-baixo) + 24px);
+  overflow-y: auto;
+}
+.pn-login-card { width: min(380px, 100%); display: grid; gap: 6px; animation: aj-abre 320ms var(--ease) both; }
+.pn-login-logo {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 10px;
+  border-radius: 20px;
+  background: linear-gradient(160deg, rgba(110, 231, 200, 0.28), rgba(110, 231, 200, 0.08));
+  color: var(--accent);
+  box-shadow: 0 10px 30px rgba(110, 231, 200, 0.15);
+}
+.pn-login h1 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+.pn-login-sub { margin: 0 0 22px; color: var(--muted); }
+.pn-login input[type="password"] { width: 100%; height: 50px; }
+.pn-login-erro { min-height: 1.4em; margin: 10px 0 0; color: var(--warn); font-size: 14px; }
+.pn-instalar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pn-instalar > i { color: var(--accent); flex: none; margin-top: 1px; }
+.pn-instalar b { color: var(--text); }
+/* o desenho do botão Compartilhar do Safari (quadrado com a seta para cima) */
+.pn-ios-share {
+  display: inline-block;
+  width: 12px;
+  height: 14px;
+  margin: 0 2px -2px;
+  border: 1.6px solid var(--accent);
+  border-top: 0;
+  border-radius: 0 0 3px 3px;
+  position: relative;
+}
+.pn-ios-share::before { content: ''; position: absolute; left: 50%; top: -6px; width: 1.6px; height: 11px; margin-left: -0.8px; background: var(--accent); }
+.pn-ios-share::after { content: ''; position: absolute; left: 50%; top: -6px; width: 5px; height: 5px; margin-left: -3.2px; border-left: 1.6px solid var(--accent); border-top: 1.6px solid var(--accent); transform: rotate(45deg); }
+
+/* ------------------------------------------------------------ o app: topo, meio que rola, abas */
+.pn-app { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.pn-topo {
+  padding: calc(var(--pn-topo) + 10px) 18px 10px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(11, 13, 18, 0.92);
+}
+.pn-topo h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+.pn-conexao { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.pn-conexao > i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.pn-conexao[data-estado="ok"] > i { background: #4ade80; }
+.pn-conexao[data-estado="caiu"] { color: var(--warn); }
+/* na lan house o topo é o do próprio painel (com a chave de ligar): o da página só aparece sem conexão */
+body[data-pn-tela="lan"]:not(.pn-off) .pn-topo { display: none; }
+body[data-pn-tela="lan"].pn-off .pn-topo { padding-bottom: 8px; }
+body[data-pn-tela="lan"].pn-off .pn-topo h1 { display: none; }
+body[data-pn-tela="lan"].pn-off .lanadm-head { padding-top: 10px; }
+
+/* linhas fixas: na lan house o topo some e o resto não pode subir de linha */
+.pn-topo { grid-row: 1; }
+.pn-telas { grid-row: 2; position: relative; min-height: 0; }
+.pn-tabbar { grid-row: 3; }
+.pn-tela { height: 100%; }
+.pn-rola {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 16px 16px 28px;
+}
+.pn-intro { margin: 0 0 14px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.pn-intro code { padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); color: var(--text); font-size: 13px; }
+
+.pn-tabbar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 6px 6px calc(var(--pn-baixo) + 2px);
+  border-top: 1px solid var(--line);
+  background: rgba(14, 16, 23, 0.97);
+}
+.pn-tabbar button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-height: 52px;
+  padding: 5px 0 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  transition: color 160ms;
+}
+.pn-tabbar button[aria-selected="true"] { color: var(--accent); }
+.pn-tabbar button:active .pn-tab-ic { transform: scale(0.9); }
+.pn-tab-ic { position: relative; display: grid; place-items: center; width: 52px; height: 30px; border-radius: 999px; transition: background 200ms var(--ease), transform 120ms; }
+.pn-tabbar button[aria-selected="true"] .pn-tab-ic { background: rgba(110, 231, 200, 0.13); }
+.pn-dot { position: absolute; top: 2px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px rgba(14, 16, 23, 1); }
+.pn-dot.verde { background: #4ade80; }
+
+.pn-toasts {
+  position: fixed !important;
+  top: calc(var(--pn-topo) + 10px) !important;
+  left: 12px !important;
+  right: 12px !important;
+  width: auto !important;
+  z-index: 60;
+  justify-items: stretch !important;
+  pointer-events: none;
+}
+.pn-toasts .toast { pointer-events: auto; font-size: 14px; background: #171b25; border-color: var(--line-strong); }
+
+/* ------------------------------------------------------------ Lan house (lan-admin.js) como a tela inteira */
+.pn-tela-lan { overflow: hidden; }
+.pn-tela-lan:has(> #lanadm[hidden])::before {
+  content: 'Conectando à sala…';
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+}
+#lanadm { display: contents; }
+.pn .lanadm-card {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pn .lanadm-head { gap: 10px; padding: calc(var(--pn-topo) + 10px) 16px 10px; }
+.pn .lanadm-tit h2 { font-size: 22px; font-weight: 800; }
+.pn .lanadm-abas { gap: 2px; padding: 0 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.pn .lanadm-abas button { min-height: 44px; padding-inline: 10px; scroll-snap-align: start; font-size: 13.5px; }
+.pn .lanadm-corpo { padding: 14px 14px 28px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+/* a linha do tempo na largura do celular: uma hora sim, outra não (senão os números encavalam) */
+.pn .lanadm-lt-marcas span:nth-child(even):not(.fim) { display: none; }
+
+/* ------------------------------------------------------------ PC da casa */
+.pn .remoto-linha { flex-wrap: wrap; padding: 12px; border-radius: 14px; }
+.pn .remoto-linha b { font-size: 15px; }
+.pn .remoto-linha small { font-size: 13px; }
+.pn .remoto-acoes { width: 100%; justify-content: stretch; }
+.pn .remoto-acoes button { flex: 1; }
+.pn .remoto-ps5 .remoto-acoes { justify-content: stretch; }
+.pn .remoto-ps5 .remoto-acoes button { flex: 1 1 auto; }
+.pn .remoto-linha.no-ar b::after { content: 'no ar'; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: rgba(74, 222, 128, 0.16); color: #4ade80; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.pn-status { min-height: 1.3em; margin: 4px 0 6px; font-size: 13.5px; line-height: 1.45; }
+.pn-noar { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+
+/* ------------------------------------------------------------ Empresa */
+.pn .sala-resumo { margin-bottom: 12px; }
+.pn .sala-chip { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, 0.03); }
+.pn .sala-chip > span { display: grid; gap: 2px; }
+.pn .sala-chip small { color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.pn .aj-sec > summary { min-height: 60px; }
+.pn .field input:not([type="checkbox"], [type="radio"]) { width: 100%; height: 46px; }
+.pn .senha-linha input { height: 44px; }
+.pn .senha-linha button { height: 44px; }
+.pn .modulos { grid-template-columns: 1fr 1fr; }
+.pn .toggle-row.compact { gap: 12px; }
+.pn .jogos-lista .toggle-row.compact, .pn .deptos .toggle-row.compact { padding: 10px 0; border-bottom: 1px solid var(--line); }
+/* placar: o nome numa linha, vendido e meta embaixo */
+.pn .placar-linha { grid-template-columns: 1fr 1fr 36px; grid-template-areas: 'nome nome x' 'valor meta .'; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pn .placar-linha [name="pnome"] { grid-area: nome; }
+.pn .placar-linha [name="pvalor"] { grid-area: valor; }
+.pn .placar-linha [name="pmeta"] { grid-area: meta; }
+.pn .placar-linha .icon-btn { grid-area: x; }
+.pn .placar-linha input, .pn .pagina-linha select, .pn .pagina-linha input { height: 44px; }
+/* páginas: a tela e o x numa linha, o endereço embaixo */
+.pn .pagina-linha { grid-template-columns: 1fr 36px; grid-template-areas: 'tela x' 'url url'; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pn .pagina-linha select { grid-area: tela; }
+.pn .pagina-linha input { grid-area: url; }
+.pn .pagina-linha .icon-btn { grid-area: x; }
+.pn .chip-btn { min-height: 36px; }
+/* o "Salvar para todos" fica no pé da tela enquanto rola; com mudança por salvar, ganha destaque */
+.pn-salvar {
+  position: sticky;
+  bottom: -28px;
+  margin: 8px -16px -28px;
+  padding: 14px 16px 16px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 30%);
+}
+.pn-salvar .primary { opacity: 0.55; }
+.pn-salvar.sujo .primary { opacity: 1; box-shadow: 0 8px 26px rgba(110, 231, 200, 0.25); }
+
+/* ------------------------------------------------------------ Mais */
+.pn-lista { display: grid; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: rgba(255, 255, 255, 0.025); }
+.pn-item { display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 10px 14px; color: var(--text); text-decoration: none; }
+.pn-item + .pn-item { border-top: 1px solid var(--line); }
+.pn-item > span:nth-child(2) { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.pn-item small { color: var(--muted); font-size: 12.5px; }
+.pn-item:active { background: rgba(255, 255, 255, 0.05); }
+.pn-item-seta { color: var(--muted); transform: rotate(-90deg); }
+.pn-sair { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; color: #ff8a8e; }
+.pn-rodape { margin: 10px 4px 0; color: var(--muted); font-size: 12.5px; text-align: center; }
+
+@media (prefers-reduced-motion: reduce) { .pn-login-card { animation: none; } }
