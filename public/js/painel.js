@@ -288,6 +288,8 @@ function ouvir(s) {
     aoVivo.mudou(id, key, !!gone);
     renderRemoto();
   });
+  // a volta do "Mexer" (o modo jogo): a vibração e o cursor do jogo de quem compartilha
+  s.on('controle-volta', (m) => aoVivo.volta(m));
   s.on('hub-mudou', () => { if (st.tela === 'pc') carregarPcsRemotos(); });
   // a resposta do PC da casa a um pedido daqui (o mesmo 'tela-resposta' da sala, com jogo: true)
   s.on('tela-resposta', ({ de, ok, texto, jogo } = {}) => {

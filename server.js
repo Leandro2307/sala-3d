@@ -276,6 +276,11 @@ app.get('/jogar', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(paginaLeve('jogar.html', '/js/jogar.js'));
 });
+// Página da busca do Google (2026-12-04): texto sobre jogar GTA 6 online com o botão para o /jogar
+app.get('/jogar-gta-6-online', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'public', 'jogar-gta-6-online.html'));
+});
 // Painel do dono no celular (public/painel.html, pedido de 2026-12-04): a lan house e a Empresa (com o PC da casa
 // a distância) em pé, como app instalado (PWA), sem o mundo 3D
 app.get('/painel', (_req, res) => {

@@ -1,13 +1,21 @@
 // Painel do dono no celular → aba "Ao vivo" (pedido do usuário, 2026-12-04: "a aba do que está sendo transmitido,
 // para eu ver direto nesse aí e, caso precise, mexer na tela também"). A lista das telas no ar na sala; tocando
-// numa, a imagem dela em tela cheia (WebRTC, como no /jogar: rtc.js, só essa tela vem, no máximo) e, com "Mexer":
-//   PC (aba, janela, tela inteira) — toque = clique, segurar = botão direito, arrastar = arrastar, dois dedos =
-//        rolar, pinça = zoom na imagem; o teclado do iPhone vira texto ('texto') e as teclas que ele não tem
-//        (Esc, Tab, ⌫, Enter, setas) vão como tecla. Tudo pelo 'controle' do servidor, como o da sala.
-//   PS5 — os botões do controle ('pad', o mesmo mapa do pad-virtual.js), apertados e soltos.
-// Só mexe em tela com "Permitir controle" ligado (o servidor confere; o dono passa pela lan house).
+// numa, a imagem dela em tela cheia (WebRTC, como no /jogar: rtc.js, só essa tela vem, no máximo) e, com "Mexer",
+// o MESMO modo jogo do /jogar (pedido do usuário, 2026-12-04: "o mexer deve ser igual o /jogar igual o modo jogo
+// tanto para celular quanto no PC com teclado"): controle.js (mouse preso e teclado no PC), o controle de toque
+// (toque-jogo.js) no celular, o teclado e o mouse virando o controle do PS5 (teclado-pad.js, com o mapa de teclas
+// que a pessoa salvou no /jogar), um controle de verdade ligado no aparelho (gamepad-jogo.js) e a vibração.
+// Os eventos vão pelo canal direto da conexão (como no /jogar) ou, enquanto ele não abre, pelo servidor.
+// Só mexe em tela com "Permitir controle" ligado (quem recebe confere; o dono passa pela lan house).
 import { RTC } from './rtc.js';
 import { icon } from './icons.js';
+import { Controle } from './controle.js';
+import { PadVirtual } from './pad-virtual.js';
+import { TecladoPad } from './teclado-pad.js';
+import { LAYOUTS, layoutDoTitulo, ToqueJogo } from './toque-jogo.js';
+import { ControleFisico } from './gamepad-jogo.js';
+import { opcoesJogo } from './jogo-opcoes.js';
+import { isTouch } from './touch.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,11 +23,19 @@ const limitar = (v, a, b) => Math.min(b, Math.max(a, v));
 const vivo = (s) => !!s && s.getTracks().some((t) => t.readyState === 'live' && t.kind === 'video');
 const ehPs5 = (sh) => sh.superficie === 'ps5' || sh.titulo === 'PS5';
 const TIPO = { browser: 'Aba do navegador', window: 'Janela', monitor: 'Tela do PC', ps5: 'PS5' };
-const MOVE_MS = 40; // arrastando: no máximo um movimento a cada 40 ms (o servidor corta acima de 120/s)
-const SEGURAR_MS = 550; // dedo parado este tempo: botão direito
-const TECLAS = {
-  Escape: 27, Tab: 9, Backspace: 8, Enter: 13, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
-};
+const donoDa = (key) => String(key).split('~')[0];
+// o layout do controle (o mesmo layoutDa do /jogar): PS5 é sempre o controle do PS5
+const layoutDa = (sh) => (ehPs5(sh) ? 'ps5' : layoutDoTitulo(sh?.titulo));
+const tituloDa = (sh) => (ehPs5(sh) ? 'PS5' : sh?.titulo);
+// as teclas que a tela cheia segura no PC (as mesmas do /jogar): o Esc, o Tab e o Alt vão para o jogo
+const TECLAS_TRAVADAS = [
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `Key${l}`),
+  ...'0123456789'.split('').map((n) => `Digit${n}`),
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+  'Escape', 'Tab', 'Space', 'Enter', 'Backspace', 'CapsLock', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
+  'AltLeft', 'AltRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backquote', 'Minus', 'Equal',
+  'BracketLeft', 'BracketRight', 'Backslash', 'Semicolon', 'Quote', 'Comma', 'Period', 'Slash', 'IntlBackslash', 'IntlRo',
+];
 
 export class AoVivo {
   // socket(): a conexão; users(): o Map id -> { name, cam, shares: Map(key -> sh), streams: Map }
@@ -32,15 +48,122 @@ export class AoVivo {
     this.semDono = new Map(); // trilhas que chegaram antes de a pessoa entrar na lista
     this.esperaDesde = 0;
     this.passo = 0;
-    this.pad = 0; // os bits apertados no controle do PS5
     this.zoom = { k: 1, x: 0, y: 0 };
+    this.ligarJogo();
     this.ligarTela();
     setInterval(() => this.vigiar(), 2000);
-    setInterval(() => { if (this.mexer && this.alvo() && ehPs5(this.alvo().sh)) this.mandar({ t: 'vivo' }); }, 500);
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.soltarPad();
-      this.enviarInteresse(true);
+    document.addEventListener('visibilitychange', () => this.enviarInteresse(true));
+  }
+
+  // ------------------------------------------------------------------ o modo jogo (o mesmo do /jogar)
+  ligarJogo() {
+    const controle = new Controle({
+      emitir: (ev, data, volatil) => {
+        if (ev === 'controle' && this.rtc?.mandarControle(donoDa(data.key), { c: data })) return;
+        const s = this.socketDe();
+        if (!s?.connected) return;
+        if (volatil) s.volatile.emit(ev, data);
+        else s.emit(ev, data);
+      },
+      direto: (key) => !!this.rtc?.canalControle(donoDa(key)),
+      movimento: (key, total) => !!this.rtc?.mandarMovimento(donoDa(key), { m: { key, ...total } }),
+      toast: this.toast,
+      semPonteiro: isTouch, // celular: sem ponteiro preso, quem joga é o controle de toque
     });
+    const pad = new PadVirtual({ controle });
+    const teclado = new TecladoPad({ pad, sens: () => opcoesJogo.get('mouseSens'), aviso: (t) => this.toast(t, 'info', 5000) });
+    const fisico = new ControleFisico({ controle, pad, toast: this.toast, onAtivo: (sim) => $('#toque-jogo').classList.toggle('tj-pad', sim) });
+    const toque = new ToqueJogo({
+      raiz: $('#toque-jogo'),
+      controle,
+      pad,
+      toast: (texto, tipo, ...resto) => { if (tipo !== 'info') this.toast(texto, tipo, ...resto); }, // sem os avisos de entrada, como no /jogar
+      onSair: () => this.pararMexer(),
+    });
+    controle.paraPad = (ev) => teclado.evento(ev);
+    controle.onCursorLivre = (livre) => toque.cursorDoJogo(livre);
+    controle.onEscondeu = () => {
+      toque.soltarTudo();
+      fisico.soltarTudo();
+      teclado.soltarTudo();
+    };
+    // ligar e desligar (o onJogo do /jogar)
+    controle.onJogo = (v, key) => {
+      const sh = v ? this.alvo()?.sh : null;
+      const layout = sh ? layoutDa(sh) : null;
+      if (v) {
+        pad.ligar(key);
+        fisico.ligar(key, tituloDa(sh));
+      } else fisico.desligar();
+      if (v && isTouch) toque.mostrar(key, tituloDa(sh));
+      else toque.esconder();
+      // no celular o teclado não vale: quem joga é o controle de toque (ou um de verdade)
+      const virtual = v && !isTouch && LAYOUTS[layout]?.virtual ? layout : null;
+      if (virtual) {
+        pad.acordar();
+        teclado.ligar(virtual);
+      } else teclado.desligar();
+      if (!v) pad.desligar(); // depois do controle: o último estado é tudo solto
+    };
+    // Create + Options segurados no controle de verdade: sai do modo jogo (como no /jogar)
+    let segurandoSair = 0;
+    setInterval(() => {
+      if (!pad.key) return void (segurandoSair = 0);
+      const g = fisico.pad();
+      if (!g?.buttons[8]?.pressed || !g.buttons[9]?.pressed) return void (segurandoSair = 0);
+      segurandoSair ||= performance.now();
+      if (performance.now() - segurandoSair < 2000) return;
+      segurandoSair = 0;
+      this.pararMexer();
+    }, 50);
+    Object.assign(this, { controle, padVirtual: pad });
+  }
+
+  // a volta de quem compartilha (pelo servidor ou pelo canal direto): a vibração e o cursor do jogo
+  volta({ key, ev } = {}) {
+    if (!ev || !this.mexer || this.controle.jogo?.key !== key) return;
+    if (ev.t === 'tremor') this.padVirtual.tremor(ev.g, ev.p, !!ev.h);
+    else if (ev.t === 'cursor' && opcoesJogo.get('menuAuto')) this.controle.cursorLivre(key, !!ev.livre);
+  }
+
+  entrarMexer() {
+    const a = this.alvo();
+    const v = $('#pn-ver-video');
+    if (!a?.sh.controle) return;
+    if (!vivo(a.u.streams.get(a.sh.streamId))) return void this.toast('A imagem ainda não chegou.', 'warn');
+    this.mexer = true;
+    this.zoom = { k: 1, x: 0, y: 0 };
+    this.aplicarZoom();
+    if (!this.controle.tem(v)) this.controle.adicionar(v, a.sh.key);
+    this.controle.modoJogo(v, true);
+    this.telaCheia(true);
+    this.mostrar();
+  }
+  pararMexer() {
+    const v = $('#pn-ver-video');
+    const estava = this.mexer || this.controle.tem(v);
+    this.mexer = false;
+    this.controle.desligarJogo();
+    this.controle.remover(v); // o teclado volta para o painel
+    if (estava) this.telaCheia(false);
+    if (this.ver) this.mostrar();
+  }
+  // como o jogoNoPc do /jogar: tela cheia; no PC com o teclado travado (Esc, Tab e Alt vão para o jogo),
+  // no celular deitada
+  async telaCheia(ligar) {
+    const el = $('#pn-ver');
+    if (!ligar) {
+      navigator.keyboard?.unlock?.();
+      if (document.fullscreenElement === el) document.exitFullscreen().catch(() => {});
+      if (isTouch) screen.orientation?.unlock?.();
+      return;
+    }
+    try {
+      if (document.fullscreenElement !== el) await el.requestFullscreen?.({ navigationUI: 'hide' });
+      if (isTouch) await screen.orientation?.lock?.('landscape');
+      else await navigator.keyboard?.lock?.(TECLAS_TRAVADAS);
+    } catch { /* iPhone: sem tela cheia nem trava de giro; a página já serve */ }
+    if (!isTouch) this.controle.travarPonteiro(); // a tela cheia pode ter soltado o ponteiro
   }
 
   // ------------------------------------------------------------------ conexões
@@ -55,6 +178,10 @@ export class AoVivo {
           onFalha: (id) => { if (id === this.ver?.id) this.toast('Não deu para conectar com quem compartilha esta tela.', 'error', 8000); },
         });
         this.rtc.semSincronia = true; // a imagem não espera o som (como no /jogar)
+        // pelo canal direto só vale a volta de quem é dono da tela (como o receberDireto do /jogar)
+        this.rtc.onControle = (id, m) => {
+          if (m?.v && typeof m.v === 'object' && typeof m.v.key === 'string' && donoDa(m.v.key) === id) this.volta(m.v);
+        };
       }
     }
     for (const id of [...this.rtc.peers.keys()]) this.rtc.removePeer(id);
@@ -169,8 +296,8 @@ export class AoVivo {
 
   // ------------------------------------------------------------------ a tela aberta
   abrir(id, key) {
+    this.pararMexer();
     this.ver = { id, key };
-    this.mexer = false;
     this.zoom = { k: 1, x: 0, y: 0 };
     this.aplicarZoom();
     $('#pn-ver').hidden = false;
@@ -182,10 +309,8 @@ export class AoVivo {
   }
   fechar() {
     if (!this.ver) return;
-    this.soltarPad();
+    this.pararMexer();
     this.ver = null;
-    this.mexer = false;
-    $('#pn-ver-digitar').blur();
     $('#pn-ver').hidden = true;
     document.body.classList.remove('pn-vendo');
     const v = $('#pn-ver-video');
@@ -196,7 +321,6 @@ export class AoVivo {
     const a = this.alvo();
     if (!a || !this.ver) return;
     const { u, sh } = a;
-    const ps5 = ehPs5(sh);
     $('#pn-ver-nome').textContent = sh.titulo && sh.titulo !== 'PS5' ? sh.titulo : TIPO[sh.superficie] || 'Tela';
     $('#pn-ver-info').textContent = `${u.name}${sh.site ? ` · ${sh.site}` : ''}`;
     const v = $('#pn-ver-video');
@@ -212,22 +336,14 @@ export class AoVivo {
     const ctrl = $('#pn-ver-ctrl');
     ctrl.disabled = !sh.controle;
     ctrl.setAttribute('aria-pressed', String(this.mexer && !!sh.controle));
-    if (!sh.controle) this.mexer = false;
-    $('#pn-ver-pc').hidden = !this.mexer || ps5;
-    $('#pn-ver-pad').hidden = !this.mexer || !ps5;
-    $('#pn-ver').classList.toggle('mexendo', this.mexer);
+    if (!sh.controle && this.mexer) return void this.pararMexer(); // desligaram o "Permitir controle" lá
+    const pv = $('#pn-ver');
+    pv.classList.toggle('mexendo', this.mexer);
+    pv.classList.toggle('toque', isTouch);
     const aviso = $('#pn-ver-aviso');
-    aviso.hidden = !!sh.controle;
-    aviso.textContent = sh.controle ? '' : 'Esta tela está só para ver: quem compartilha não ligou o "Permitir controle".';
-  }
-
-  mandar(ev, volatil = false) {
-    const a = this.alvo();
-    const s = this.socketDe();
-    if (!a || !this.mexer || !s?.connected) return;
-    const dados = { key: a.sh.key, ev };
-    if (volatil) s.volatile.emit('controle', dados);
-    else s.emit('controle', dados);
+    const dicaPc = 'Modo jogo, como no /jogar: clique na imagem para prender o mouse · teclado e mouse como no seu mapa de teclas · Esc vai para o jogo (segure Esc para sair da tela cheia) · Mexer de novo para sair';
+    aviso.hidden = !!sh.controle && !(this.mexer && !isTouch);
+    aviso.textContent = !sh.controle ? 'Esta tela está só para ver: quem compartilha não ligou o "Permitir controle".' : this.mexer && !isTouch ? dicaPc : '';
   }
 
   // ------------------------------------------------------------------ toque, teclado e controle
@@ -239,125 +355,63 @@ export class AoVivo {
       v.play().catch(() => {});
       this.mostrar();
     });
-    $('#pn-ver-ctrl').addEventListener('click', () => {
-      if (!this.alvo()?.sh.controle) return;
-      this.mexer = !this.mexer;
-      if (!this.mexer) this.soltarPad();
-      this.mostrar();
+    // o mesmo "Modo jogo" do /jogar (o clique é o gesto que a tela cheia e o mouse preso pedem)
+    $('#pn-ver-ctrl').addEventListener('click', (e) => {
+      e.currentTarget.blur(); // com o foco no botão, o Espaço e o Enter iam para ele
+      if (this.mexer) this.pararMexer();
+      else this.entrarMexer();
     });
     $('#pn-telas-ar').addEventListener('click', (e) => {
       const b = e.target.closest('[data-ver]');
       if (b) this.abrir(b.dataset.ver, b.dataset.key);
     });
     $('#pn-ver-video').addEventListener('loadedmetadata', () => this.aplicarZoom());
+    // no PC: saiu da tela cheia (segurou o Esc) e continua no modo jogo; o teclado deixa de estar travado
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
+    });
 
-    // ---- o toque na imagem
+    // ---- fora do "Mexer": pinça = zoom e, com zoom, um dedo arrasta a imagem. No "Mexer" quem cuida do
+    // toque é o controle de toque do modo jogo (toque-jogo.js), por cima da imagem.
     const palco = $('#pn-ver-palco');
-    let dedo = null; // um dedo: { x0, y0, x, y, t0, arrastando, segurou, timer }
-    let dois = null; // dois dedos: { d0, cx, cy, k0, zx, zy, modo: null|'zoom'|'rolar' }
-    let ultimoMove = 0;
-    let ultimoToque = null; // para o duplo clique
+    let dedo = null; // { x, y }
+    let dois = null; // { d0, cx, cy, k0, zx, zy }
     const pontos = (e) => [...e.touches].map((t) => ({ x: t.clientX, y: t.clientY }));
     const dist = (p) => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
     palco.addEventListener('touchstart', (e) => {
+      if (this.mexer) return;
       e.preventDefault();
       const p = pontos(e);
       if (p.length >= 2) {
-        if (dedo) { clearTimeout(dedo.timer); if (dedo.arrastando) this.clique('up', dedo.x, dedo.y); }
         dedo = null;
-        dois = { d0: dist(p), cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2, k0: this.zoom.k, zx: this.zoom.x, zy: this.zoom.y, modo: null, ly: (p[0].y + p[1].y) / 2, lx: (p[0].x + p[1].x) / 2 };
+        dois = { d0: dist(p), cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2, k0: this.zoom.k, zx: this.zoom.x, zy: this.zoom.y };
         return;
       }
-      if (dois) return;
-      const t = p[0];
-      dedo = { x0: t.x, y0: t.y, x: t.x, y: t.y, arrastando: false, segurou: false };
-      if (this.mexer && !ehPs5(this.alvo()?.sh || {})) {
-        dedo.timer = setTimeout(() => {
-          if (!dedo || dedo.arrastando) return;
-          dedo.segurou = true;
-          this.clique('down', dedo.x, dedo.y, 'right');
-          this.clique('up', dedo.x, dedo.y, 'right');
-          navigator.vibrate?.(15);
-        }, SEGURAR_MS);
-      }
+      if (!dois) dedo = { x: p[0].x, y: p[0].y };
     }, { passive: false });
     palco.addEventListener('touchmove', (e) => {
+      if (this.mexer) return;
       e.preventDefault();
       const p = pontos(e);
       if (dois && p.length >= 2) {
         const cx = (p[0].x + p[1].x) / 2;
         const cy = (p[0].y + p[1].y) / 2;
-        const k = dist(p) / dois.d0;
-        // decide o gesto no começo: os dedos se afastam/aproximam (zoom) ou andam juntos (rolar)
-        if (!dois.modo) {
-          if (Math.abs(k - 1) > 0.12) dois.modo = 'zoom';
-          else if (Math.hypot(cx - dois.cx, cy - dois.cy) > 14) dois.modo = this.mexer && !ehPs5(this.alvo()?.sh || {}) ? 'rolar' : 'zoom';
-        }
-        if (dois.modo === 'zoom') {
-          this.zoom.k = limitar(dois.k0 * k, 1, 5);
-          this.zoom.x = dois.zx + (cx - dois.cx);
-          this.zoom.y = dois.zy + (cy - dois.cy);
-          this.aplicarZoom();
-        } else if (dois.modo === 'rolar') {
-          const dy = cy - dois.ly;
-          const dx = cx - dois.lx;
-          dois.ly = cy;
-          dois.lx = cx;
-          const q = this.ponto(cx, cy);
-          if (q && (Math.abs(dy) > 0.5 || Math.abs(dx) > 0.5)) this.mandar({ t: 'wheel', x: q.x, y: q.y, dx: Math.round(-dx * 3), dy: Math.round(-dy * 3), mod: 0 }, true);
-        }
+        this.zoom.k = limitar(dois.k0 * (dist(p) / dois.d0), 1, 5);
+        this.zoom.x = dois.zx + (cx - dois.cx);
+        this.zoom.y = dois.zy + (cy - dois.cy);
+        this.aplicarZoom();
         return;
       }
-      if (!dedo || p.length !== 1) return;
-      dedo.x = p[0].x;
-      dedo.y = p[0].y;
-      const andou = Math.hypot(dedo.x - dedo.x0, dedo.y - dedo.y0);
-      // sem "Mexer", ou no PS5: um dedo arrasta a imagem com zoom
-      if (!this.mexer || ehPs5(this.alvo()?.sh || {})) {
-        if (this.zoom.k > 1) {
-          this.zoom.x += dedo.x - (dedo.px ?? dedo.x0);
-          this.zoom.y += dedo.y - (dedo.py ?? dedo.y0);
-          dedo.px = dedo.x;
-          dedo.py = dedo.y;
-          this.aplicarZoom();
-        }
-        return;
-      }
-      if (dedo.segurou) return;
-      if (!dedo.arrastando && andou > 10) {
-        clearTimeout(dedo.timer);
-        dedo.arrastando = true;
-        this.clique('move', dedo.x0, dedo.y0);
-        this.clique('down', dedo.x0, dedo.y0);
-      }
-      if (dedo.arrastando && performance.now() - ultimoMove > MOVE_MS) {
-        ultimoMove = performance.now();
-        this.clique('move', dedo.x, dedo.y, 'left', { arrastando: true });
-      }
+      if (!dedo || p.length !== 1 || this.zoom.k <= 1) return;
+      this.zoom.x += p[0].x - dedo.x;
+      this.zoom.y += p[0].y - dedo.y;
+      dedo = { x: p[0].x, y: p[0].y };
+      this.aplicarZoom();
     }, { passive: false });
     const fim = (e) => {
+      if (this.mexer) return;
       e.preventDefault();
-      if (dois) {
-        if (e.touches.length === 0) dois = null;
-        return;
-      }
-      if (!dedo) return;
-      clearTimeout(dedo.timer);
-      const d = dedo;
-      dedo = null;
-      if (!this.mexer || ehPs5(this.alvo()?.sh || {}) || d.segurou) return;
-      if (d.arrastando) {
-        this.clique('move', d.x, d.y, 'left', { arrastando: true });
-        this.clique('up', d.x, d.y);
-        return;
-      }
-      // toque: clique (duplo, se o anterior foi logo ali há pouco)
-      const agora = performance.now();
-      const n = ultimoToque && agora - ultimoToque.t < 450 && Math.hypot(d.x0 - ultimoToque.x, d.y0 - ultimoToque.y) < 24 ? Math.min(3, ultimoToque.n + 1) : 1;
-      ultimoToque = { t: agora, x: d.x0, y: d.y0, n };
-      this.clique('move', d.x0, d.y0);
-      this.clique('down', d.x0, d.y0, 'left', { n });
-      this.clique('up', d.x0, d.y0, 'left', { n });
+      if (e.touches.length === 0) { dois = null; dedo = null; }
     };
     palco.addEventListener('touchend', fim, { passive: false });
     palco.addEventListener('touchcancel', fim, { passive: false });
@@ -365,91 +419,6 @@ export class AoVivo {
       this.zoom = { k: 1, x: 0, y: 0 };
       this.aplicarZoom();
     });
-
-    // ---- teclado (PC)
-    const campo = $('#pn-ver-digitar');
-    $('#pn-ver-pc').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-tecla]');
-      if (!b) return;
-      if (b.dataset.tecla === 'teclado') {
-        campo.focus();
-        return;
-      }
-      this.tecla(b.dataset.tecla);
-    });
-    // o que o teclado do iPhone escreve vai como texto; apagar e Enter, como tecla. O campo fica sempre vazio.
-    campo.addEventListener('beforeinput', (e) => {
-      e.preventDefault();
-      if (e.inputType === 'deleteContentBackward') return this.tecla('Backspace');
-      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') return this.tecla('Enter');
-      const s = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-      if (s) this.mandar({ t: 'texto', s: s.slice(0, 2000) });
-    });
-    campo.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); this.tecla('Enter'); }
-    });
-    campo.addEventListener('input', () => { campo.value = ''; });
-
-    // ---- controle do PS5
-    const pad = $('#pn-ver-pad');
-    const apertar = (b, desce) => {
-      const bit = 1 << Number(b.dataset.bit);
-      const antes = this.pad;
-      this.pad = desce ? this.pad | bit : this.pad & ~bit;
-      b.classList.toggle('apertado', desce);
-      if (this.pad !== antes) this.mandarPad();
-    };
-    pad.addEventListener('pointerdown', (e) => {
-      const b = e.target.closest('[data-bit]');
-      if (!b) return;
-      e.preventDefault();
-      b.setPointerCapture?.(e.pointerId);
-      navigator.vibrate?.(8);
-      apertar(b, true);
-    });
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      pad.addEventListener(ev, (e) => {
-        const b = e.target.closest('[data-bit]');
-        if (b && b.classList.contains('apertado')) apertar(b, false);
-      });
-    }
-    pad.addEventListener('contextmenu', (e) => e.preventDefault());
-  }
-
-  mandarPad() {
-    this.mandar({ t: 'pad', b: this.pad, lx: 0, ly: 0, rx: 0, ry: 0, lt: this.pad & (1 << 6) ? 1 : 0, rt: this.pad & (1 << 7) ? 1 : 0 });
-  }
-  soltarPad() {
-    for (const b of document.querySelectorAll('#pn-ver-pad .apertado')) b.classList.remove('apertado');
-    if (!this.pad) return;
-    this.pad = 0;
-    this.mandarPad();
-  }
-
-  tecla(nome) {
-    const kc = TECLAS[nome] || 0;
-    this.mandar({ t: 'tecla', a: 'down', key: nome, code: nome, kc, mod: 0 });
-    this.mandar({ t: 'tecla', a: 'up', key: nome, code: nome, kc, mod: 0 });
-  }
-
-  // posição do dedo em 0..1 dentro da imagem (o vídeo fica "contain" e pode estar com zoom)
-  ponto(cx, cy) {
-    const v = $('#pn-ver-video');
-    const r = v.getBoundingClientRect();
-    const vw = v.videoWidth || 16;
-    const vh = v.videoHeight || 9;
-    const k = Math.min(r.width / vw, r.height / vh);
-    const dw = vw * k;
-    const dh = vh * k;
-    const x = (cx - (r.left + (r.width - dw) / 2)) / dw;
-    const y = (cy - (r.top + (r.height - dh) / 2)) / dh;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
-    return { x, y };
-  }
-  clique(a, cx, cy, b = 'left', extra = {}) {
-    const p = this.ponto(cx, cy);
-    if (!p) return;
-    this.mandar({ t: 'mouse', a, x: p.x, y: p.y, b, n: extra.n || 1, mod: 0, ...(extra.arrastando ? { arrastando: true } : {}) }, a === 'move');
   }
 
   aplicarZoom() {

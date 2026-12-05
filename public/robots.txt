@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /painel
+Disallow: /lan/
+Disallow: /tv
+
+Sitemap: https://sala-3d.onrender.com/sitemap.xml
