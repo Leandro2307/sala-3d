@@ -1319,6 +1319,64 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return { pagosHoje, bancoHoras: { saldos, movimentos, desmarcaH: BANCO_DESMARCA_MS / HORA }, agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, funil, recuperar, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
   }
 
+  // ---------------------------------------------------------- caixa (pedido de 2026-12-04)
+  // "a cada hora jogada completa contasse um total, ex.: rodrigo 13111 tem 5 horas então 50 reais. Tem o pessoal que
+  // paga por fora, que eu vou liberando, e o pessoal da Stripe, que dá para saber e contar uma vez só."
+  // Daqui saem, por conta: os segundos de vez já pagos (aluguel/pacote/jogar agora pela Stripe e as horas do banco,
+  // por dia e máquina, para descontar do tempo com a vez) e o que ela pagou pela Stripe (cada checkout uma vez, o
+  // valor que a Stripe cobrou). O resto (o tempo liberado pelo dono) é o que se cobra por fora (server.js caixaLan).
+  const valorSessao = new Map(); // sessão da Stripe → centavos cobrados (não muda depois de paga)
+  async function centavosDe(sessao) {
+    if (valorSessao.has(sessao)) return valorSessao.get(sessao);
+    if (!CHAVE) return null;
+    try {
+      const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(sessao)}`);
+      const v = Number(s.amount_total) || 0;
+      if (s.payment_status === 'paid') valorSessao.set(sessao, v);
+      return v;
+    } catch (err) {
+      console.warn('[lan] valor da sessão', sessao.slice(0, 20), err.message);
+      return null;
+    }
+  }
+  let caixaCache = null;
+  async function pagosPorConta(sala, diaBr) {
+    const agora = Date.now();
+    if (caixaCache && caixaCache.sala === sala && caixaCache.ate > agora) return caixaCache.dados;
+    const todas = await banco.lerReservas(0);
+    const pagoSeg = []; // { conta, dia, maquina, seg }
+    const sessoes = new Map(); // sessão paga → conta
+    for (const r of todas) {
+      if (r.sala !== sala) continue;
+      const stripePaga = String(r.sessao || '').startsWith('cs_');
+      if (!stripePaga && r.sessao !== BANCO) continue;
+      // paga/usada; cancelada com fim cedo (o jogar agora que acabou) ou com expira 0 (o dono encerrou a vez paga)
+      const valeu = ['paga', 'usada'].includes(r.status) || (r.status === 'cancelada' && (r.fimCedo || r.expira === 0));
+      if (!valeu) continue;
+      if (stripePaga) sessoes.set(r.sessao, r.conta);
+      const ini = Math.max(r.inicio, stripePaga ? r.criada || 0 : 0);
+      const fim = Math.min(r.fimCedo || r.inicio + HORA, agora);
+      if (fim > ini) pagoSeg.push({ conta: r.conta, dia: diaBr(ini), maquina: maquinaDe(r.maquina), seg: (fim - ini) / 1000 });
+    }
+    for (const m of movs.values()) if (m.sala === sala && m.motivo === 'compra' && m.status === 'ok' && m.sessao) sessoes.set(m.sessao, m.conta);
+    const stripePorConta = {};
+    let semValor = 0;
+    const lista = [...sessoes];
+    for (let i = 0; i < lista.length; i += 5) {
+      const valores = await Promise.all(lista.slice(i, i + 5).map(([s]) => centavosDe(s)));
+      lista.slice(i, i + 5).forEach(([, conta], j) => {
+        if (valores[j] == null) semValor++;
+        const c = stripePorConta[conta] || (stripePorConta[conta] = { centavos: 0, pagamentos: 0 });
+        c.centavos += valores[j] || 0;
+        c.pagamentos++;
+      });
+    }
+    const dados = { pagoSeg, stripePorConta, semValor };
+    caixaCache = { sala, ate: agora + 60_000, dados };
+    return dados;
+  }
+  const esquecerCaixa = () => { caixaCache = null; };
+
   // O funil para o dono: aparelhos distintos em cada etapa hoje e nos últimos 7 dias ({ etapas, hoje: {etapa: n},
   // semana: {etapa: n} }). Lido do banco no máximo a cada minuto (o painel é montado a cada mudança da sala).
   let funilCache = null;
@@ -1637,5 +1695,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, transferir, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, transferir, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, pagosPorConta, esquecerCaixa, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

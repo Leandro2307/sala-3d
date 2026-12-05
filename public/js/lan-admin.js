@@ -9,6 +9,8 @@
 //   Horas   — o banco de horas (pedido de 2026-12-03): pôr ou tirar horas de uma conta (ela gasta escolhendo horários
 //             no /lan, quando quiser), quem tem saldo e os últimos movimentos
 //   Agenda  — as próximas 48 h e o link da página de aluguel (copiar, WhatsApp)
+//   Caixa   — por conta, as horas liberadas (sem Stripe nem banco de horas) × o preço da hora, o que o dono já
+//             recebeu por fora (anotar, quitar, apagar) e o que pagou pela Stripe, contado uma vez
 //   Ajustes — horário, minutos do teste grátis (− e +; 0 desliga), preços da Stripe e dar outro teste a alguém
 // O estado ao vivo vem do 'lan' (o mesmo que todo mundo recebe); o resto, do 'lan-painel' (só o dono). Ligar,
 // horário e teste grátis valem na hora ('lan-config'), sem o "Salvar para todos" da Empresa.
@@ -142,6 +144,8 @@ export class LanAdmin {
       if (e.target.name === 'lib-outro') { e.preventDefault(); this.liberar(); }
       if (e.target.name === 'teste-conta') { e.preventDefault(); this.acao('novo-teste', { conta: e.target.value }); }
       if (e.target.name === 'webhook') { e.preventDefault(); this.acao('webhook-salvar', {}); }
+      if (e.target.name === 'cx-valor' || e.target.name === 'cx-nota') { e.preventDefault(); this.$('[data-acao="cx-recebi"]')?.click(); }
+      if (e.target.name === 'cx-preco') { e.preventDefault(); this.acao('cx-preco', {}); }
     });
     // clicou em Chamar/Abrir do WhatsApp: a linha fica verde (marcarChamado); o link abre normalmente
     this.$('.lanadm-corpo').addEventListener('click', (e) => {
@@ -283,7 +287,10 @@ export class LanAdmin {
     this.recarga = setInterval(() => this.carregar(), PAINEL_MS);
     // a aba Saves acompanha a troca andando (o passo muda a cada poucos segundos)
     clearInterval(this.recargaSaves);
-    this.recargaSaves = setInterval(() => { if (this.aba === 'saves') this.carregarSaves(); }, 3000);
+    this.recargaSaves = setInterval(() => {
+      if (this.aba === 'saves') this.carregarSaves();
+      if (this.aba === 'caixa' && Date.now() - (this.caixaEm || 0) > 30_000) this.carregarCaixa();
+    }, 3000);
     setTimeout(() => this.$(`[data-aba="${this.aba}"]`)?.focus(), 30);
   }
 
@@ -304,6 +311,7 @@ export class LanAdmin {
     if (aba === 'liberar' && this.lib.maquina === 'pc') this.carregarJogos();
     if (aba === 'pacote' && this.pac.maquina === 'pc') this.carregarJogos();
     if (aba === 'saves') this.carregarSaves();
+    if (aba === 'caixa') this.carregarCaixa();
   }
 
   // o servidor mandou o 'lan' ou a sala mudou (main.js): o que depende disso desenha de novo
@@ -361,7 +369,7 @@ export class LanAdmin {
   render() {
     this.renderTopo();
     this.irPara(this.aba);
-    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'jogadores', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
+    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'jogadores', 'caixa', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
   }
 
   renderTopo() {
@@ -398,6 +406,7 @@ export class LanAdmin {
       this.renderBanco();
     } else if (aba === 'agenda') s.innerHTML = this.htmlAgenda();
     else if (aba === 'jogadores') s.innerHTML = this.htmlJogadores();
+    else if (aba === 'caixa') s.innerHTML = this.htmlCaixa();
     else if (aba === 'saves') s.innerHTML = this.htmlSaves();
     else if (aba === 'ajustes') {
       s.innerHTML = this.htmlAjustes();
@@ -1079,6 +1088,114 @@ export class LanAdmin {
       ${poucos ? `<small class="lanadm-nada">${poucos} conta${poucos > 1 ? 's' : ''} com menos de 30 min jogados não aparece${poucos > 1 ? 'm' : ''}.</small>` : ''}`;
   }
 
+  // ---------------------------------------------------------------- caixa: quanto cada um deve pelas horas liberadas
+  // Pedido de 2026-12-04: "a cada hora jogada completa por um jogador contasse um total (rodrigo 13111 tem 5 horas,
+  // então 50 reais) e vai somando. Tem o pessoal que paga por fora, que eu vou liberando, e o pessoal da Stripe, que
+  // dá para saber e contar apenas uma vez. Deixe um local para eu colocar quando eu já recebi." O servidor (caixaLan)
+  // tira do tempo com a vez o que foi pago pela Stripe ou saiu do banco de horas; o resto, em horas inteiras, vezes o
+  // preço da hora, menos o recebido por fora, é o que falta.
+  async carregarCaixa(dados = {}) {
+    const r = await this.emitir('lan-caixa', dados);
+    this.caixaEm = Date.now();
+    if (!r?.ok) {
+      if (dados.acao) this.toast?.(r?.erro || 'Não deu agora.', 'error');
+      return false;
+    }
+    this.cx = r;
+    const corpo = this.$('[data-aba-corpo="caixa"]');
+    if (this.aba === 'caixa' && (dados.acao || !corpo?.contains(document.activeElement))) this.renderAba('caixa');
+    return true;
+  }
+
+  async acaoCaixa(a, d) {
+    if (this.ocupado) return;
+    const campo = (nome) => this.$(`[data-aba-corpo="caixa"] [name="${nome}"]`);
+    const reais = (v) => Number(String(v || '').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+    let dados = null;
+    if (a === 'cx-abrir') {
+      this.cxAberta = this.cxAberta === d.conta ? null : d.conta;
+      return this.renderAba('caixa');
+    }
+    if (a === 'cx-recebi') {
+      const v = reais(campo('cx-valor')?.value);
+      if (!(v > 0)) return this.toast?.('Escreva quanto recebeu.', 'warn');
+      dados = { acao: 'recebi', conta: d.conta, reais: v, nota: campo('cx-nota')?.value || '' };
+    } else if (a === 'cx-quitar') dados = { acao: 'recebi', conta: d.conta, reais: Number(d.centavos) / 100, nota: 'quitado' };
+    else if (a === 'cx-apagar') dados = { acao: 'apagar', id: d.id };
+    else if (a === 'cx-fora') dados = { acao: 'fora', conta: d.conta, fora: d.fora === '1' };
+    else if (a === 'cx-preco') {
+      const v = reais(campo('cx-preco')?.value);
+      if (!(v >= 1)) return this.toast?.('Preço da hora inválido.', 'warn');
+      dados = { acao: 'preco', reais: v };
+    } else if (a === 'cx-atualizar') dados = { acao: 'atualizar' };
+    else if (a === 'cx-filtro') {
+      this.cxFiltro = d.f;
+      return this.renderAba('caixa');
+    }
+    if (!dados) return;
+    this.ocupado = true;
+    try {
+      const ok = await this.carregarCaixa(dados);
+      if (ok && a === 'cx-recebi') this.toast?.(`Anotado: ${d.conta}`, 'success');
+      if (ok && a === 'cx-quitar') this.toast?.(`${d.conta} quitado`, 'success');
+    } finally {
+      this.ocupado = false;
+    }
+  }
+
+  htmlCaixa() {
+    const v = this.cx;
+    if (!v) return '<small class="lanadm-nada">Carregando…</small>';
+    const brl = (c) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format((c || 0) / 100);
+    const dur = (s) => {
+      const m = Math.round(s / 60);
+      return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, '0')}` : ''}`;
+    };
+    const quando = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO }) + ' ' + hora(ms);
+    const filtro = this.cxFiltro || 'deve';
+    const lista = v.contas.filter((c) => (filtro === 'deve' ? c.falta > 0 : filtro === 'stripe' ? c.stripe || c.pagamentos : true));
+    const t = v.totais;
+    const linha = (c) => {
+      const aberta = this.cxAberta === c.conta;
+      const cor = c.naoCobra ? '' : c.falta > 0 ? 'vermelho' : c.devido || c.recebido ? 'verde' : '';
+      const resumo = c.naoCobra ? 'não cobra' : c.falta > 0 ? `falta ${brl(c.falta)}` : c.falta < 0 ? `sobra ${brl(-c.falta)}` : c.devido ? 'quitado' : '—';
+      return `<li class="lanadm-cx${aberta ? ' aberta' : ''}${c.naoCobra ? ' fora' : ''}">
+        <button type="button" class="lanadm-cx-cab" data-acao="cx-abrir" data-conta="${esc(c.conta)}" aria-expanded="${aberta}">
+          <b>${esc(c.conta)}</b>
+          <span>${[
+            c.naoCobra ? `${c.horas} h liberadas` : c.horas ? `${c.horas} h × ${brl(v.preco)} = <b>${brl(c.devido)}</b>` : '',
+            c.recebido ? `recebido ${brl(c.recebido)}` : '',
+            c.pagamentos ? `Stripe ${brl(c.stripe)}` : '',
+          ].filter(Boolean).join(' · ')}</span>
+          <span class="lanadm-cx-falta ${cor}">${!c.naoCobra && !c.devido && !c.recebido && c.pagamentos ? 'só Stripe' : resumo}</span>
+        </button>
+        ${aberta ? `<div class="lanadm-cx-corpo">
+          <small class="lanadm-dica">${dur(c.vezSeg)} com a vez desde o começo da contagem; ${dur(c.livreSeg)} disso foi liberado (sem Stripe nem banco de horas), que dá <b>${c.horas} hora${c.horas === 1 ? '' : 's'} inteira${c.horas === 1 ? '' : 's'}</b>.${c.pagamentos ? ` Pela Stripe: ${c.pagamentos} pagamento${c.pagamentos > 1 ? 's' : ''}, ${brl(c.stripe)} (já entra direto, não se cobra de novo).` : ''}</small>
+          ${c.naoCobra ? '' : `<div class="lanadm-linha">
+            <input name="cx-valor" inputmode="decimal" placeholder="Recebi R$" autocomplete="off">
+            <input name="cx-nota" placeholder="Nota (Pix, dinheiro…)" maxlength="80" autocomplete="off">
+            <button type="button" class="primary" data-acao="cx-recebi" data-conta="${esc(c.conta)}">Anotar</button>
+          </div>
+          ${c.falta > 0 ? `<button type="button" class="ghost-btn" data-acao="cx-quitar" data-conta="${esc(c.conta)}" data-centavos="${c.falta}">Recebi tudo (${brl(c.falta)})</button>` : ''}`}
+          ${c.recebidos.length ? `<ul class="lanadm-lista">${c.recebidos.map((r) => `<li><span>${brl(r.centavos)}${r.nota ? ` · ${esc(r.nota)}` : ''}</span><small>${quando(r.quando)}</small><button type="button" class="ghost-btn" data-acao="cx-apagar" data-id="${esc(r.id)}" title="Apagar este recebido">Apagar</button></li>`).join('')}</ul>` : ''}
+          <button type="button" class="ghost-btn" data-acao="cx-fora" data-conta="${esc(c.conta)}" data-fora="${c.naoCobra ? '0' : '1'}">${c.naoCobra ? 'Voltar a cobrar desta conta' : 'Não cobrar desta conta (dono, teste)'}</button>
+        </div>` : ''}
+      </li>`;
+    };
+    return `<div class="lanadm-stats">
+        <div class="${t.falta ? 'amarelo' : 'verde'}"><b>${brl(t.falta)}</b><span>a receber</span></div>
+        <div class="verde"><b>${brl(t.recebido)}</b><span>recebido por fora</span></div>
+        <div><b>${t.horas} h</b><span>liberadas cobradas</span></div>
+        <div class="roxo"><b>${brl(t.stripe)}</b><span>pago pela Stripe</span></div>
+      </div>
+      <div class="lanadm-cx-topo">
+        <div class="lanadm-seg lanadm-jog-per">${[['deve', 'Devendo'], ['todos', 'Todos'], ['stripe', 'Stripe']].map(([f, n]) => `<button type="button" data-acao="cx-filtro" data-f="${f}" aria-pressed="${filtro === f}">${n}</button>`).join('')}</div>
+        <div class="lanadm-linha lanadm-cx-preco"><span>Hora</span><input name="cx-preco" inputmode="decimal" value="${(v.preco / 100).toFixed(2).replace('.', ',')}"><button type="button" class="ghost-btn" data-acao="cx-preco">Salvar</button><button type="button" class="ghost-btn" data-acao="cx-atualizar" title="Ler de novo">Atualizar</button></div>
+      </div>
+      <small class="lanadm-dica">Conta só a hora inteira do tempo com a vez que você liberou (2 h 50 = 2 h). O que foi pago pela Stripe ou saiu do banco de horas não entra. O teste grátis entra junto, mas some no arredondamento.${v.semValor ? ` ${v.semValor} pagamento${v.semValor > 1 ? 's' : ''} da Stripe sem o valor agora (a Stripe não respondeu).` : ''}</small>
+      ${lista.length ? `<ul class="lanadm-cxs">${lista.map(linha).join('')}</ul>` : `<small class="lanadm-nada">${filtro === 'deve' ? 'Ninguém devendo agora.' : 'Nada aqui ainda.'}</small>`}`;
+  }
+
   // ---------------------------------------------------------------- saves do combo do GTA 6 (saves-lan.js)
   // Na virada da vez do PS5 o PC da casa salva o jogo de quem sai por cima do save dele e carrega o de quem
   // chega (ou o geral). Aqui o dono marca o save geral, quem tem save (e a data) e vê o que aconteceu.
@@ -1439,6 +1556,7 @@ export class LanAdmin {
       return;
     }
     if (a === 'transf-ok') return this.transferir(d);
+    if (a.startsWith('cx-')) return this.acaoCaixa(a, d);
     if (a === 'jog-per') {
       this.perJog = d.per;
       return this.renderAba('jogadores');

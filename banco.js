@@ -152,6 +152,18 @@ const TABELAS = [
     PRIMARY KEY (sala, conta, dia, maquina),
     KEY (sala, dia)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  // lan house: o que o dono recebeu por fora de cada conta (pedido de 2026-12-04: "deixe um local para eu colocar
+  // quando eu já recebi"), em centavos; o caixa da lan house desconta do que a conta deve pelas horas liberadas
+  `CREATE TABLE IF NOT EXISTS sala3d_recebido (
+    id       VARCHAR(24)  NOT NULL,
+    sala     VARCHAR(40)  NOT NULL,
+    conta    VARCHAR(20)  NOT NULL,
+    centavos INT          NOT NULL,
+    nota     VARCHAR(80)  NULL,
+    quando   BIGINT       NOT NULL,
+    PRIMARY KEY (id),
+    KEY (sala, conta)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ];
 
 // relatórios guardados por no máximo tantos dias (e, sem MySQL, no máximo tantos arquivos)
@@ -168,6 +180,7 @@ const igArq = arquivo('instagram.json');
 const horasArq = arquivo('horas.json');
 const funilArq = arquivo('funil.json');
 const tempoArq = arquivo('tempo.json');
+const recebidoArq = arquivo('recebido.json');
 let pool = null;
 
 async function iniciar() {
@@ -555,6 +568,30 @@ async function lerTempo(sala, desdeDia = '0000-00-00') {
   return linhas.map((l) => ({ conta: l.conta, dia: l.dia, maquina: l.maquina, vez: l.vez_s, jogou: l.jogou_s, ultimo: Number(l.ultimo) }));
 }
 
+// Caixa da lan house: o que o dono recebeu por fora [{ id, conta, centavos, nota, quando }]; guardar um, apagar um
+async function lerRecebidos(sala) {
+  if (!pool) return Object.values(recebidoArq.mapa).filter((l) => l.sala === sala).map(({ sala: _s, ...l }) => ({ ...l }));
+  const [linhas] = await pool.query('SELECT id, conta, centavos, nota, quando FROM sala3d_recebido WHERE sala = ?', [sala]);
+  return linhas.map((l) => ({ ...l, centavos: Number(l.centavos), quando: Number(l.quando), nota: l.nota || null }));
+}
+async function salvarRecebido(r) {
+  if (!pool) {
+    recebidoArq.mapa[r.id] = { ...r };
+    recebidoArq.salvar();
+    return;
+  }
+  await pool.query('INSERT INTO sala3d_recebido (id, sala, conta, centavos, nota, quando) VALUES (?, ?, ?, ?, ?, ?)',
+    [r.id, r.sala, r.conta, r.centavos, r.nota || null, r.quando]);
+}
+async function apagarRecebido(sala, id) {
+  if (!pool) {
+    if (recebidoArq.mapa[id]?.sala === sala) delete recebidoArq.mapa[id];
+    recebidoArq.salvar();
+    return;
+  }
+  await pool.query('DELETE FROM sala3d_recebido WHERE sala = ? AND id = ?', [sala, id]);
+}
+
 // Servidor saindo (deploy, Ctrl+C): o que esperava o atraso vai para o banco antes do fim.
 async function encerrar() {
   salasArq.agora();
@@ -568,10 +605,11 @@ async function encerrar() {
   horasArq.agora();
   funilArq.agora();
   tempoArq.agora();
+  recebidoArq.agora();
   if (!pool) return;
   clearTimeout(timerSaldos);
   await gravarSaldos();
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, buscarContas, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, encerrar };
+module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, buscarContas, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, lerRecebidos, salvarRecebido, apagarRecebido, encerrar };

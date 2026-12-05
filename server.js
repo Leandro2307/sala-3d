@@ -701,6 +701,8 @@ function carregarSala(room) {
     room.gestorHash = s?.config?.gestorHash || null; // senha de gestor (alertas da equipe), idem
     room.catalogoPc = Array.isArray(s?.config?.catalogoPc) ? s.config.catalogoPc : []; // jogos do PC da casa (lan house), idem
     room.lanWebhook = limparWebhook(s?.config?.lanWebhook); // webhook do teste grátis (só o dono vê), idem
+    room.lanPrecoHora = Number.isInteger(s?.config?.lanPrecoHora) ? s.config.lanPrecoHora : null; // caixa: centavos da hora, idem
+    room.lanCaixaFora = Array.isArray(s?.config?.lanCaixaFora) ? s.config.lanCaixaFora.filter((c) => typeof c === 'string') : []; // caixa: contas que não se cobra (a do dono, a de teste), idem
     // os saves do combo do GTA 6 (saves-lan.js; só o dono vê), idem
     room.savesGta = s?.config?.savesGta && typeof s.config.savesGta === 'object' ? s.config.savesGta : null;
     ajustarTelas(room); // cada departamento do escritório tem as suas telas
@@ -769,7 +771,7 @@ async function webhookTesteLan(room, evento, conta, m, inicio, fim) {
 
 const salaPublica = (room) => ({ ...room.config, temDono: !!room.senhaHash, temSenha: !!room.entradaHash, temGestor: !!room.gestorHash });
 // a senha de entrada viaja dentro do JSON da config (sem mudar a tabela); a pública não a leva
-const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, lanWebhook: room.lanWebhook || undefined, savesGta: room.savesGta || undefined, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
+const guardarSala = (room) => banco.salvarSala(room.id, { ...room.config, lanWebhook: room.lanWebhook || undefined, lanPrecoHora: room.lanPrecoHora || undefined, lanCaixaFora: room.lanCaixaFora?.length ? room.lanCaixaFora : undefined, savesGta: room.savesGta || undefined, entradaHash: room.entradaHash || undefined, gestorHash: room.gestorHash || undefined, catalogoPc: room.catalogoPc?.length ? room.catalogoPc : undefined }, room.senhaHash);
 const idDaSala = (raw) => cleanText(raw, 40).toLowerCase().replace(/[^a-z0-9-_]/g, '') || 'principal';
 
 // Senha de entrada (opcional). Quem acerta recebe um "passe" — o HMAC da sala com a senha atual —
@@ -1003,6 +1005,51 @@ async function gravarTempoLan() {
     }
   }
 }
+// O caixa da lan house (pedido de 2026-12-04): por conta, o tempo com a vez que não foi pago pela Stripe nem saiu do
+// banco de horas (o liberado pelo dono) vira horas inteiras × o preço da hora; menos o que o dono marcou que recebeu
+// por fora, dá o que falta. O que a conta pagou pela Stripe aparece à parte, contado uma vez por checkout.
+const PRECO_HORA_PADRAO = 1000; // centavos
+const precoHoraDe = (room) => (Number.isInteger(room.lanPrecoHora) && room.lanPrecoHora > 0 ? room.lanPrecoHora : PRECO_HORA_PADRAO);
+async function caixaLan(room) {
+  const sala = room.id;
+  const [linhas, pagos, recebidos] = await Promise.all([banco.lerTempo(sala), lan.pagosPorConta(sala, diaBr), banco.lerRecebidos(sala)]);
+  for (const t of tempoPendente.values()) if (t.sala === sala) linhas.push({ ...t });
+  // vez por conta/dia/máquina, menos o pago no mesmo dia e máquina
+  const k = (c, d, m) => `${c}|${d}|${m}`;
+  const vez = new Map();
+  for (const l of linhas) vez.set(k(l.conta, l.dia, l.maquina), (vez.get(k(l.conta, l.dia, l.maquina)) || 0) + l.vez);
+  const pago = new Map();
+  for (const p of pagos.pagoSeg) pago.set(k(p.conta, p.dia, p.maquina), (pago.get(k(p.conta, p.dia, p.maquina)) || 0) + p.seg);
+  const preco = precoHoraDe(room);
+  const por = new Map();
+  const de = (conta) => por.get(conta) || por.set(conta, { conta, vezSeg: 0, livreSeg: 0, ultimo: 0, recebido: 0, recebidos: [], stripe: 0, pagamentos: 0 }).get(conta);
+  for (const [chave, s] of vez) {
+    const [conta, dia] = chave.split('|');
+    const c = de(conta);
+    c.vezSeg += s;
+    c.livreSeg += Math.max(0, s - (pago.get(chave) || 0));
+    if (dia > (c.ultimoDia || '')) c.ultimoDia = dia;
+  }
+  for (const r of recebidos) {
+    const c = de(r.conta);
+    c.recebido += r.centavos;
+    c.recebidos.push(r);
+  }
+  for (const [conta, s] of Object.entries(pagos.stripePorConta)) Object.assign(de(conta), { stripe: s.centavos, pagamentos: s.pagamentos });
+  const fora = new Set(room.lanCaixaFora || []);
+  const contas = [...por.values()].map((c) => {
+    const naoCobra = fora.has(c.conta);
+    const horas = Math.floor(c.livreSeg / 3600);
+    const devido = naoCobra ? 0 : horas * preco;
+    c.recebidos.sort((a, b) => b.quando - a.quando);
+    return { ...c, vezSeg: Math.round(c.vezSeg), livreSeg: Math.round(c.livreSeg), horas, devido, falta: devido - c.recebido, naoCobra };
+  }).filter((c) => c.horas || c.recebido || c.stripe)
+    .sort((a, b) => a.naoCobra - b.naoCobra || b.falta - a.falta || b.devido - a.devido || b.stripe - a.stripe);
+  const soma = (f) => contas.reduce((s, c) => s + c[f], 0);
+  const cobradas = contas.filter((c) => !c.naoCobra);
+  return { preco, contas, totais: { devido: soma('devido'), recebido: soma('recebido'), falta: contas.reduce((s, c) => s + Math.max(0, c.falta), 0), stripe: soma('stripe'), horas: cobradas.reduce((s, c) => s + c.horas, 0) }, semValor: pagos.semValor };
+}
+
 // o ranking para o painel do dono: por conta, o total de sempre, dos últimos 7 dias e de hoje (o que ainda não foi
 // para o banco entra junto)
 async function tempoLan(sala, agora = Date.now()) {
@@ -2429,6 +2476,53 @@ function attachSockets(io) {
       } catch (err) {
         console.warn('[lan] painel', err.message);
         r({ ok: false, erro: 'Não deu para carregar agora.' });
+      }
+    });
+    // o caixa (caixaLan): ver, marcar o que recebeu por fora de uma conta, apagar um recebido, mudar o preço da hora
+    socket.on('lan-caixa', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala vê isso.' });
+      const m = obj(msg);
+      const sala = room.id;
+      try {
+        if (m.acao === 'recebi') {
+          const conta = cleanText(m.conta, 20).trim();
+          const centavos = Math.round(Number(m.reais) * 100);
+          if (!conta) return r({ ok: false, erro: 'Escolha a conta.' });
+          if (!Number.isFinite(centavos) || !centavos || Math.abs(centavos) > 10_000_000) return r({ ok: false, erro: 'Valor inválido.' });
+          await banco.salvarRecebido({ id: crypto.randomBytes(12).toString('hex'), sala, conta, centavos, nota: cleanText(m.nota || '', 80).trim() || null, quando: Date.now() });
+          console.log(`[lan] ${sala}: recebido de ${conta} R$ ${(centavos / 100).toFixed(2)}`);
+        } else if (m.acao === 'apagar') {
+          await banco.apagarRecebido(sala, String(m.id || ''));
+        } else if (m.acao === 'preco') {
+          const centavos = Math.round(Number(m.reais) * 100);
+          if (!Number.isFinite(centavos) || centavos < 100 || centavos > 100_000) return r({ ok: false, erro: 'Preço da hora entre R$ 1 e R$ 1.000.' });
+          const antes = room.lanPrecoHora;
+          room.lanPrecoHora = centavos;
+          try {
+            await guardarSala(room);
+          } catch (err) {
+            room.lanPrecoHora = antes;
+            throw err;
+          }
+        } else if (m.acao === 'fora') {
+          // não cobrar desta conta (a do dono, a de teste) ou voltar a cobrar
+          const conta = cleanText(m.conta, 20).trim();
+          if (!conta) return r({ ok: false });
+          const antes = room.lanCaixaFora || [];
+          room.lanCaixaFora = m.fora ? [...new Set([...antes, conta])].slice(-200) : antes.filter((c) => c !== conta);
+          try {
+            await guardarSala(room);
+          } catch (err) {
+            room.lanCaixaFora = antes;
+            throw err;
+          }
+        } else if (m.acao === 'atualizar') lan.esquecerCaixa();
+        if (!room) return r({ ok: false });
+        r({ ok: true, ...(await caixaLan(room)) });
+      } catch (err) {
+        console.warn('[lan] caixa', err.code || err.message);
+        r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
       }
     });
     // os saves do combo do GTA 6 (saves-lan.js): o painel, mudar uma coisa, e mandar salvar/carregar já
