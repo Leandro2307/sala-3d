@@ -1307,7 +1307,16 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       .sort((a, b) => b.horas - a.horas || a.conta.localeCompare(b.conta));
     const movimentos = doBanco.filter((m) => m.status === 'ok').sort((a, b) => b.criada - a.criada).slice(0, 15)
       .map((m) => ({ conta: m.conta, delta: m.delta, motivo: m.motivo, quando: m.criada }));
-    return { bancoHoras: { saldos, movimentos, desmarcaH: BANCO_DESMARCA_MS / HORA }, agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, funil, recuperar, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
+    // pagamentos de hoje (pedido de 2026-12-04: o "pagaram hoje" do funil não via as compras do banco de horas):
+    // cada checkout pago da Stripe conta uma vez, aluguel/pacote/jogar agora e compra de horas, pelo dia em que abriu
+    const hoje = diaDe(agora);
+    const sessoesPagas = new Set();
+    for (const r of reservas.values()) {
+      if (r.sala === sala && r.sessao?.startsWith('cs_') && ['paga', 'usada', 'devolver'].includes(r.status) && diaDe(r.criada || r.inicio) === hoje) sessoesPagas.add(r.sessao);
+    }
+    const comprasHoje = doBanco.filter((m) => m.motivo === 'compra' && m.status === 'ok' && diaDe(m.criada) === hoje);
+    const pagosHoje = { alugueis: sessoesPagas.size, horas: comprasHoje.length, horasCompradas: comprasHoje.reduce((s, m) => s + m.delta, 0), total: sessoesPagas.size + comprasHoje.length };
+    return { pagosHoje, bancoHoras: { saldos, movimentos, desmarcaH: BANCO_DESMARCA_MS / HORA }, agenda, pagando, pacotes, pacoteDesconto: PACOTE_DESCONTO, esperando, testes: testesRecentes, whatsapp, funil, recuperar, precos: { hora: await valor(PRODUTO), agora: await valor(PRODUTO_AGORA) }, stripe: !!CHAVE };
   }
 
   // O funil para o dono: aparelhos distintos em cada etapa hoje e nos últimos 7 dias ({ etapas, hoje: {etapa: n},

@@ -449,7 +449,10 @@ export class LanAdmin {
     const n = (v) => (p ? v : '…');
     const testesHoje = (p?.testes || []).filter((t) => diaDe(t.fim) === diaDe(agora)).length;
     const testando = (p?.testes || []).filter((t) => t.correndo).length;
-    const pagaram = p?.funil?.hoje?.pagou;
+    // pagamentos de hoje contados no servidor (aluguéis + compras do banco de horas); sem eles, o funil
+    const ph = p?.pagosHoje;
+    const pagaram = ph ? ph.total : p?.funil?.hoje?.pagou;
+    const detalhePagos = ph?.horas ? `<small> · ${ph.horas} de horas</small>` : '';
     return `<div class="lanadm-agora">
       <div class="lanadm-principal">
         <div class="lanadm-stats">
@@ -458,7 +461,7 @@ export class LanAdmin {
           <div class="${p?.pagando?.length ? 'amarelo' : ''}"><b>${n(p?.pagando?.length || 0)}</b><span>pagando agora</span></div>
           <div><b>${n(prox)}</b><span>horários em 48 h</span></div>
           <div class="roxo"><b>${n(testesHoje)}${testando ? `<small> · ${testando} agora</small>` : ''}</b><span>testes grátis hoje</span></div>
-          <div class="${pagaram ? 'verde' : ''}"><b>${p?.funil ? pagaram || 0 : '—'}</b><span>pagaram hoje</span></div>
+          <div class="${pagaram ? 'verde' : ''}"><b>${ph || p?.funil ? pagaram || 0 : '—'}${detalhePagos}</b><span>pagamentos hoje</span></div>
         </div>
         <div class="lanadm-maqs">${ORDEM.map((m) => this.htmlMaquina(m, e, agora)).join('')}</div>
         ${p ? this.htmlLinhaTempo(24) : ''}
