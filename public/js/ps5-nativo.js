@@ -35,24 +35,18 @@ const BIT_CREATE = 1 << 8, BIT_OPTIONS = 1 << 9; // Create e Options no mesmo ma
 const BIT_X = 1 << 0, BIT_O = 1 << 1, BIT_L1 = 1 << 4, BIT_R1 = 1 << 5;
 // O clique do touchpad (o N do teclado): no GTA ele abre o menu de pausa direto na aba do mapa. Passava solto e
 // foi assim que o jp ficou no menu em 2026-11-29 (pausa às 15:23 sem nenhum "mapa: abrindo"): com o menu
-// travado ele vale como o Options de quem joga (abre/fecha o mapa por aqui) e não chega ao PS5.
+// travado ele não chega ao PS5 (e não abre o mapa: só o M abre).
 const BIT_TOUCH = 1 << 17;
-// O mapa com o menu travado (pedido do usuário em 2026-11-28): no GTA 6 o mapa fica no menu do Options (a
-// lista Mapa, Jogo, Loja, Ajuda, Estúdio de fotos, Configurações), e nessa lista quem joga estragaria a
-// brincadeira dos outros (Salvar / Carregar / Novo jogo). O Options de quem joga (o M do teclado) vira: daqui
-// aperta o Options e olha a imagem do PS5 (avisos-botoes.js telaDoMenu) até a lista aparecer; na lista de dentro
-// aperta o ○, fora do 1º item aperta o ↑ e no Mapa marcado aperta o ✕. Nada de quem joga chega ao PS5 até o mapa
-// abrir (a 1ª versão contava 1,2 s: o ✕ chegava antes da lista e a pessoa descia até "Jogo"). Com o mapa aberto,
-// o ○ (que voltaria para a lista), o L1/R1 e o Options de novo fecham: daqui o Options e o ○ até a estrela do jogo
-// aparecer de novo, e também nada de quem joga chega até lá. A lista aparecendo com o mapa aberto também fecha.
-// Só o M (abrir) e o C/○ ou M (fechar) de quem joga fazem o PC apertar algo: a vigia que fechava sozinha a lista
-// vista fora do mapa e o Options às cegas ao fechar faziam o mapa abrir e fechar sem parar (2026-11-28) e saíram.
-// Fechando, com a lista na tela, alterna ○ e Options até o prazo (MAPA_FECHAR_MAX_MS).
+// O mapa com o menu travado: no GTA 6 o mapa fica no menu do Options (a lista Mapa, Jogo, Loja…), e nessa lista
+// quem joga estragaria a brincadeira dos outros (Salvar / Carregar / Novo jogo). Com o menu travado, o Options de
+// quem joga (o M do teclado) roda o roteiro de pedirMapa: Options + ✕ para abrir, Options para fechar (○, M, L1
+// ou R1), sempre com quem joga travado até o roteiro acabar. O touchpad (N) não abre mais nada (2026-12-04).
 const OLHAR_MS = 120; // de quanto em quanto tempo olha a imagem durante o mapa (fora dele não olha)
-const MAPA_ABRIR_MAX_MS = 8000; // não abriu nisso: desiste e fecha
-const MAPA_FECHAR_MAX_MS = 6000; // não voltou ao jogo nisso: solta quem joga assim mesmo
-const PRIMEIRO_ITEM = 0.27; // a barra branca acima disto (fração da altura): o 1º item (Mapa) marcado
-const BIT_CIMA = 1 << 12;
+const MAPA_LISTA_MIN_MS = 300; // depois do Options, o mínimo antes do ✕
+const MAPA_LISTA_MAX_MS = 1500; // a lista não foi vista na imagem nisso: o ✕ vai assim mesmo
+const MAPA_ANTES_X_MS = 250; // a lista na tela: um respiro antes do ✕
+const MAPA_DEPOIS_X_MS = 700; // depois do ✕, quem joga ainda espera isso (o mapa abrindo)
+const MAPA_FECHAR_MS = 700; // depois do Options do fechar, quem joga ainda espera isso
 const TOQUE_MS = 120; // um toque de botão daqui
 // A banda que o PS5 usa para cada resolução. Antes era 6 Mbps fixos (1080p a 60 ficava borrado no
 // movimento: o próprio chiaki-ng usa 15 em 1080p). Dá para pôr à mão até 50 Mbps.
@@ -761,6 +755,7 @@ export class Ps5Nativo {
     this.ws = null;
     this.toque = 0; // os bits que tocar() aperta agora por cima de quem joga
     this.mapa = null; // o mapa pelo menu travado: null, 'abrindo', 'aberto' ou 'fechando' (pedirMapa)
+    this.mapaVez = 0; // cada roteiro do mapa: o que mudar isto cancela os passos que faltam
     this.olhos = { lista: 0, fora: 0, jogo: 0 };
     this.donoMenu = false; // o dono abriu o menu (painel ou o controle daqui): a vigia deixa
     this.consoles = [];
@@ -1154,9 +1149,9 @@ export class Ps5Nativo {
     if (!livre && this.opcoes.psTravado) b &= ~BIT_PS;
     if (livre && b & BIT_OPTIONS) this.donoMenu = true; // o dono jogando daqui abriu o menu: a vigia deixa
     if (!livre && this.opcoes.menuTravado) {
-      // o Options sozinho abre (ou fecha) o mapa; com o Create junto é o "sair do modo jogo" da página
-      // (o clique do touchpad também: no GTA ele abre o menu, ver BIT_TOUCH)
-      const opt = (!!(b & BIT_OPTIONS) && !(b & BIT_CREATE)) || !!(b & BIT_TOUCH);
+      // o Options sozinho abre (ou fecha) o mapa; com o Create junto é o "sair do modo jogo" da página.
+      // O clique do touchpad (N) só é barrado: no GTA ele abre o menu, mas não abre o mapa (2026-12-04)
+      const opt = !!(b & BIT_OPTIONS) && !(b & BIT_CREATE);
       if (opt && !this.optAntes) this.pedirMapa();
       this.optAntes = opt;
       b &= ~(BIT_CREATE | BIT_OPTIONS | BIT_TOUCH);
@@ -1217,30 +1212,43 @@ export class Ps5Nativo {
     }, TOQUE_MS);
   }
 
-  // o Options de quem joga com o menu travado: abre o mapa (ou fecha, se já está aberto). Ver OLHAR_MS
+  // O roteiro do mapa (pedido do usuário em 2026-12-04, "siga esse script"). Abrir (M): trava quem joga, aperta o
+  // Options, espera a lista do menu aparecer (ou MAPA_LISTA_MAX_MS), aperta o ✕ (o Mapa, 1º item) e só devolve o
+  // controle depois. Fechar (○, ou M/L1/R1): trava quem joga, aperta o Options (fecha o menu) e devolve o controle.
   pedirMapa() {
     if (this.mapa === 'aberto') return this.fecharMapa();
-    if (this.mapa) return; // abrindo ou fechando: espera
-    if (!this.fonte) return; // sem a imagem do PS5 aqui não dá para ver o menu: o Options não vai
+    if (this.mapa) return; // no meio do roteiro: espera
+    const vez = ++this.mapaVez;
+    const segue = (ms, f) => setTimeout(() => { if (this.mapaVez === vez) f(); }, ms);
     this.mapa = 'abrindo';
-    this.mapaDesde = this.acaoEm = performance.now();
-    this.entrou = false;
-    this.repetiu = false;
+    this.mapaDesde = performance.now();
     this.olhos = { lista: 0, fora: 0, jogo: 0 };
-    this.onEvento?.('mapa: abrindo (Options)');
+    this.onEvento?.('mapa: abrindo (Options + ✕)');
     this.tocar(BIT_OPTIONS);
+    const apertarX = () => {
+      this.tocar(BIT_X);
+      segue(MAPA_DEPOIS_X_MS, () => { this.mapa = 'aberto'; this.olhos = { lista: 0, fora: 0, jogo: 0 }; this.onEvento?.('mapa: aberto'); });
+    };
+    // a lista vista na imagem (sem a imagem aqui, MAPA_LISTA_MAX_MS às cegas)
+    const esperar = () => {
+      const t = performance.now() - this.mapaDesde;
+      if (this.olhos.lista >= 2 || t >= MAPA_LISTA_MAX_MS) return segue(MAPA_ANTES_X_MS, apertarX);
+      segue(80, esperar);
+    };
+    segue(MAPA_LISTA_MIN_MS, esperar);
   }
 
-  fecharMapa(comOptions = true) {
+  fecharMapa() {
+    const vez = ++this.mapaVez;
     this.mapa = 'fechando';
-    this.mapaDesde = this.acaoEm = performance.now();
-    this.olhos = { lista: 0, fora: 0, jogo: 0 };
-    this.vezesFechar = 0;
-    if (comOptions) this.tocar(BIT_OPTIONS);
+    this.onEvento?.('mapa: fechando (Options)');
+    this.tocar(BIT_OPTIONS);
+    setTimeout(() => { if (this.mapaVez === vez) this.pararMapa('de volta ao jogo'); }, MAPA_FECHAR_MS);
   }
 
   pararMapa(motivo) {
     if (motivo) this.onEvento?.(`mapa: ${motivo}`);
+    this.mapaVez++;
     this.mapa = null;
   }
 
@@ -1256,7 +1264,7 @@ export class Ps5Nativo {
       }
     }
     const agora = performance.now();
-    if (!this.mapa) return; // fora do mapa a imagem não aperta nada (passoMapa): nem olha
+    if (!this.mapa) return; // fora do mapa nem olha
     if (agora - (this.olhouEm || 0) < OLHAR_MS) return;
     this.olhouEm = agora;
     const fw = frame.displayWidth, fh = frame.displayHeight;
@@ -1278,46 +1286,8 @@ export class Ps5Nativo {
   }
 
   passoMapa(m, agora) {
-    const o = this.olhos, desde = agora - this.mapaDesde, espera = agora - this.acaoEm;
-    const tocar = (bit) => { this.tocar(bit); this.acaoEm = agora; };
-    // Sem o M (abrir) ou o C/○ e o M (fechar) de quem joga, daqui nada é apertado (pedido do usuário em
-    // 2026-11-28: a vigia sozinha abria e fechava o mapa sem parar — a lista "vista" num quadro do jogo e o
-    // Options apertado às cegas, que no jogo ABRE o menu). Fora do mapa a imagem não aperta nada.
-    if (!this.mapa) {
-      if (o.jogo >= 3) this.donoMenu = false;
-      return;
-    }
-    if (this.mapa === 'abrindo') {
-      if (desde > MAPA_ABRIR_MAX_MS) { this.onEvento?.('mapa: não abriu, fechando'); return this.fecharMapa(false); }
-      // o ✕ foi e a lista saiu: é o mapa
-      if (this.entrou && o.fora >= 2 && !o.jogo) { this.mapa = 'aberto'; this.onEvento?.('mapa: aberto'); return; }
-      if (o.lista >= 2 && espera >= 400) {
-        if (!m.logo) { this.entrou = false; return tocar(BIT_O); } // numa lista de dentro: volta
-        if (m.barra > PRIMEIRO_ITEM) { this.entrou = false; return tocar(BIT_CIMA); }
-        if (!this.entrou || espera >= 1500) { this.entrou = true; return tocar(BIT_X); } // o Mapa
-      }
-      // o Options não abriu a lista (o jogo continua na tela): mais uma vez, uma só
-      if (!this.entrou && !this.repetiu && o.jogo >= 3 && espera >= 2000) { this.repetiu = true; tocar(BIT_OPTIONS); }
-      return;
-    }
-    if (this.mapa === 'aberto') {
-      // aberto, só o C/○ (ou M, L1, R1) de quem joga fecha; a imagem só nota se o mapa já saiu sem ninguém
-      // apertar daqui (bem visto, ~1 s de jogo) para o próximo M abrir em vez de fechar
-      if (o.jogo >= 8) this.pararMapa('o mapa fechou sozinho');
-      return;
-    }
-    if (this.mapa === 'fechando') {
-      if (o.jogo >= 2) return this.pararMapa('de volta ao jogo');
-      // na lista (a de fora ou uma de dentro): ○ e Options alternados até sair do menu, dentro do prazo
-      if (o.lista >= 1) {
-        if (desde > MAPA_FECHAR_MAX_MS) return this.pararMapa('a lista não saiu no prazo, quem joga volta');
-        if (o.lista >= 2 && espera >= 700) tocar(++this.vezesFechar % 2 ? BIT_O : BIT_OPTIONS);
-        return;
-      }
-      // fora da lista: o Options do fechar já foi. Nunca outro às cegas (sem a estrela na tela — HUD escondido,
-      // carro, cena — ele abria o menu de novo e virava o abre e fecha); sem lista por ~1,5 s, solta quem joga
-      if (o.fora >= 6 && espera >= 1500) return this.pararMapa('fora do menu, quem joga volta');
-    }
+    // a imagem não aperta nada: só conta a lista (o roteiro do abrir espera por ela) e nota o mapa que saiu sozinho
+    if (this.mapa === 'aberto' && this.olhos.jogo >= 8) this.pararMapa('o mapa fechou sozinho');
   }
 
   // um botão apertado daqui (vale mesmo travado): um toque curto por cima do que quem joga segura
