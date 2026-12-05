@@ -35,7 +35,7 @@ import { TurboRecebe, TTL_MS, vidaDoCanal, LISO_PCT, LISO_MAX } from './turbo.js
 import { TurboAuto, TurboVolta, foraDoModo } from './turbo-auto.js';
 import { TesteJoga, MemoriaTeste, codecsDaqui } from './turbo-teste.js';
 import { PainelTeste, textoDoResultado } from './turbo-teste-painel.js';
-import { DiagJogo } from './jogo-diag.js';
+import { DiagJogo, olharImagem, esquecerImagem, aparelhoExtra, medirH265, h265DoAparelho } from './jogo-diag.js';
 import { linhaDaCulpa } from './culpa.js';
 import { opcoesJogo, LISO_MS, PRESETS, PRESET_TV, PRESET_INICIAL, ORDEM_AUTO, OPCOES_DO_PRESET, autoMostra, htmlPresets, marcarPresets, alturaDoMenu } from './jogo-opcoes.js';
 import { LAYOUTS, layoutDoTitulo, ToqueJogo } from './toque-jogo.js';
@@ -2496,6 +2496,7 @@ function lerPlaca() {
   // vídeo normal de jogo veio em H.265, o aparelho "decodificava" 60 qps e mostrava tela verde. O recuo do
   // codecSeguroJogo só age quando nada decodifica, e não pegou. Pela placa, não pelo UA (o dele nem diz Android).
   semHevcPelaPlaca();
+  medirH265();
 }
 // chamada quando a placa é lida e quando o rtc nasce (o que vier por último decide)
 function semHevcPelaPlaca() {
@@ -2536,10 +2537,11 @@ function jogoLa(v, key) {
   const t = acharTela(key);
   jogandoLa = { key, video: v, cursorLivre: false, dono: t?.u.name ?? null, maquina: maquinaDaTela(t?.sh) };
   const op = (k) => opcoesJogo.get(k);
+  zerarOlhoTela();
   diagJogo.comecar('joga', {
     gl: placaLida,
     video: v,
-    extra: { pagina: 'jogar', receita: 'tv', dualsense: ajustes.dualsense, nitidez: comRealce(), canal: CANAL_CONFIAVEL ? 'confiável' : 'com prazo', janelaDoJogo: t?.sh.titulo ?? null, toque: false, opcoes: { liso: op('liso'), menuAuto: op('menuAuto'), giro: false, rapido: op('rapido'), turbo: op('turbo'), turboLiso: op('turboLiso'), preset: op('preset') } },
+    extra: { pagina: 'jogar', receita: 'tv', ...aparelhoExtra(), semHevc: !!rtc?.semHevc, h265: h265DoAparelho(), dualsense: ajustes.dualsense, nitidez: comRealce(), canal: CANAL_CONFIAVEL ? 'confiável' : 'com prazo', janelaDoJogo: t?.sh.titulo ?? null, toque: false, opcoes: { liso: op('liso'), menuAuto: op('menuAuto'), giro: false, rapido: op('rapido'), turbo: op('turbo'), turboLiso: op('turboLiso'), preset: op('preset') } },
   });
   aplicarBuffer();
   mostrarSelo();
@@ -2586,6 +2588,43 @@ function vigiarSom(r) {
   }
 }
 
+// Tela verde, preta ou parada com os quadros chegando, e o codec do vídeo normal mudando: vira evento (uma vez por
+// vez que começa), com o que estava ligado. Pedido de 2026-12-05 (Matheus, tablet Mali-G57 com tela verde).
+const olhoTela = { verde: 0, preta: 0, parada: 0, avisou: new Set(), codec: null };
+function vigiarImagem(r) {
+  const im = r?.imagem;
+  const codec = String(r?.codec || '').split(';')[0].replace('video/', '') || null;
+  if (codec && codec !== olhoTela.codec) {
+    if (olhoTela.codec) diagJogo.evento(`vídeo normal: codec ${olhoTela.codec} → ${codec}`, { turbo: !!turboRecebe.ligado, semHevc: !!rtc?.semHevc, decodificador: r.decodificador ?? null, placa: r.placa ?? null });
+    olhoTela.codec = codec;
+  }
+  if (!im || im.vazia || im.erro) return;
+  const qps = r.turbo?.qps ?? r.naTela ?? r.decodificado ?? 0;
+  const contar = (k, sim, texto) => {
+    olhoTela[k] = sim ? olhoTela[k] + 1 : 0;
+    if (sim && olhoTela[k] === 2 && !olhoTela.avisou.has(k)) {
+      olhoTela.avisou.add(k);
+      diagJogo.evento(texto, { ...im, qps, codec, turbo: !!turboRecebe.ligado, preset: r.preset ?? null, decodificador: r.decodificador ?? null, turboDec: r.turbo ? { acel: r.turbo.aceleracao, ajuste: r.turbo.decAjuste, codec: r.turbo.codec } : null });
+    }
+    if (!sim && olhoTela[k] === 0 && olhoTela.avisou.has(k) && k !== 'parada') {
+      olhoTela.avisou.delete(k);
+      diagJogo.evento(`${texto}: voltou ao normal`);
+    }
+  };
+  contar('verde', (im.verdePct >= 50 && im.contraste < 25) || im.verdeEmbaixoPct >= 80, 'tela verde');
+  contar('preta', im.pretoPct >= 97 && qps > 10, 'tela preta com quadros chegando (ou o jogo carregando)');
+  // a mesma imagem por 3 amostras (~6 s) com quadros "chegando": o que a pessoa vê é travado (um menu parado também
+  // fica igual, por isso só a partir de 3 e com o contraste de uma imagem de jogo)
+  olhoTela.parada = im.mudou != null && im.mudou < 0.3 && qps > 20 ? olhoTela.parada + 1 : 0;
+  if (olhoTela.parada === 3) diagJogo.evento('imagem igual por ~6 s com quadros chegando', { ...im, qps, codec, turbo: !!turboRecebe.ligado });
+}
+function zerarOlhoTela() {
+  olhoTela.verde = olhoTela.preta = olhoTela.parada = 0;
+  olhoTela.avisou.clear();
+  olhoTela.codec = null;
+  esquecerImagem();
+}
+
 // a cada 2 s jogando: a mesma amostra da sala (e a cópia para quem compartilha)
 async function amostrar() {
   if (!rtc || !jogandoLa || !diagJogo.ativo || entrando === jogandoLa) return; // no teste da conexão a imagem está parada
@@ -2611,7 +2650,10 @@ async function amostrar() {
     const extra = { preset: opcoesJogo.get('preset') || 0, turbo: turboRecebe.stats(), controleRttMs: ping.rtt, controleIdaMs: ping.ida, ajudanteMs: ping.ajudante, movimentoCru: controle.movimentoCru, controleFisico: fisico.usado, entrada: entradaDeAgora(), cursorLivre: jogandoLa.cursorLivre };
     const cru = await rtc.diagRecebe(trilha, video.srcObject?.getAudioTracks()[0] || null);
     if (jogandoLa?.key !== key) return;
+    // o que está na tela de verdade (cor, preta, parada): só com a página à vista (escondida, o navegador não desenha)
+    if (!document.hidden) extra.imagem = olharImagem(turboRecebe.ligado ? (document.querySelector('canvas.turbo-tela:not([hidden])') || video) : video);
     const resumo = diagJogo.amostraRecebe(cru, { desenha: false, teto: null, quadros2s: 0, escondida: document.hidden, foco: 'jogar', pessoas: st.users.size + 1 }, extra);
+    vigiarImagem(resumo);
     vigiarSom(resumo);
     amostraDoAuto(resumo);
     mostrarSelo(resumo);

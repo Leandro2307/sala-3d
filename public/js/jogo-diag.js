@@ -850,6 +850,93 @@ function mediaDe(v) {
   return n.length ? n.reduce((a, b) => a + b, 0) / n.length : null;
 }
 
+// O que está desenhado na tela de quem joga, em miniatura (2026-12-05, Matheus: "tela verde" no tablet e o
+// relatório só via os quadros contados, não a cor). A fonte é o canvas do turbo ou o <video>; vira 32×18 pontos:
+// verdePct: pontos verdes puros (o decodificador que solta Y/U/V zerados dá RGB ~0,135,0)
+// verdeEmbaixoPct: o mesmo na última linha (a sobra do H.265 sem corte, como na Philips: 48 de 768 linhas)
+// pretoPct: pontos quase pretos; luz: o brilho médio (0–255); contraste: o desvio do brilho
+// mudou: a diferença média para a miniatura anterior (0 = a mesma imagem de 2 s atrás)
+const OLHO_W = 32;
+const OLHO_H = 18;
+let olho = null;
+let olhoAntes = null;
+export function olharImagem(fonte) {
+  if (!fonte) return null;
+  const w = fonte.videoWidth ?? fonte.width;
+  const h = fonte.videoHeight ?? fonte.height;
+  if (!w || !h) return { fonte: fonte.tagName === 'VIDEO' ? 'video' : 'turbo', vazia: true };
+  // o canvas do realce é WebGL sem preserveDrawingBuffer: lido daqui sairia preto (falso "tela preta")
+  if (fonte.tagName === 'CANVAS' && !fonte.getContext('2d')) return { fonte: 'turbo-realce', semLeitura: true };
+  try {
+    const t0 = performance.now();
+    if (!olho) {
+      const c = document.createElement('canvas');
+      c.width = OLHO_W;
+      c.height = OLHO_H;
+      olho = c.getContext('2d', { willReadFrequently: true, alpha: false });
+    }
+    olho.drawImage(fonte, 0, 0, OLHO_W, OLHO_H);
+    const px = olho.getImageData(0, 0, OLHO_W, OLHO_H).data;
+    const n = OLHO_W * OLHO_H;
+    let verde = 0, verdeBaixo = 0, preto = 0, soma = 0, soma2 = 0, dif = 0;
+    const luzes = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+      const l = (r * 54 + g * 183 + b * 19) >> 8;
+      luzes[i] = l;
+      soma += l;
+      soma2 += l * l;
+      // o verde do decodificador quebrado é puro (vermelho e azul quase zero); grama de jogo tem os dois acima disso
+      if (g > 90 && r < 30 && b < 30) {
+        verde++;
+        if (i >= n - OLHO_W) verdeBaixo++;
+      }
+      if (r < 20 && g < 20 && b < 20) preto++;
+      if (olhoAntes) dif += Math.abs(l - olhoAntes[i]);
+    }
+    const media = soma / n;
+    const r = {
+      fonte: fonte.tagName === 'VIDEO' ? 'video' : 'turbo',
+      w, h,
+      verdePct: Math.round((100 * verde) / n),
+      verdeEmbaixoPct: Math.round((100 * verdeBaixo) / OLHO_W),
+      pretoPct: Math.round((100 * preto) / n),
+      luz: Math.round(media),
+      contraste: Math.round(Math.sqrt(Math.max(0, soma2 / n - media * media))),
+      mudou: olhoAntes ? Math.round((dif / n) * 10) / 10 : null,
+      ms: Math.round((performance.now() - t0) * 10) / 10,
+    };
+    olhoAntes = luzes;
+    return r;
+  } catch (err) {
+    return { erro: String(err?.message || err).slice(0, 80) };
+  }
+}
+export function esquecerImagem() { olhoAntes = null; }
+
+// Aberto dentro de um app (anúncio do Instagram/Facebook/TikTok) e o navegador "modo computador" num
+// celular/tablet (o UA diz Linux/Mac, mas a tela é de toque): os dois aparecem nos testes ruins
+export function aparelhoExtra() {
+  const ua = navigator.userAgent || '';
+  const app = /Instagram/i.test(ua) ? 'instagram' : /FBAN|FBAV|FB_IAB/i.test(ua) ? 'facebook' : /musical_ly|TikTok|BytedanceWebview/i.test(ua) ? 'tiktok'
+    : /WhatsApp/i.test(ua) ? 'whatsapp' : /\bLine\//i.test(ua) ? 'line' : /; wv\)/.test(ua) ? 'webview' : null;
+  const toque = navigator.maxTouchPoints || 0;
+  // iPad também se diz Macintosh; notebook de toque se diz Windows (fica de fora)
+  const modoComputador = toque > 1 && !/Android|iPhone|iPad|iPod|Windows/i.test(ua) && /X11|Linux|Macintosh/i.test(ua) ? true : null;
+  return { app, pontosDeToque: toque, modoComputador, orientacao: screen.orientation?.type ?? null };
+}
+
+// O aparelho diz que decodifica H.265 (WebCodecs, placa ou processador)? Medido uma vez, vai no ambiente
+let h265Diz = null;
+export function medirH265() {
+  if (h265Diz || typeof VideoDecoder === 'undefined') return;
+  h265Diz = 'medindo';
+  const c = { codec: 'hev1.1.6.L93.B0', codedWidth: 1280, codedHeight: 720 };
+  Promise.all(['prefer-hardware', 'prefer-software'].map((a) => VideoDecoder.isConfigSupported({ ...c, hardwareAcceleration: a }).then((r) => !!r.supported).catch(() => null)))
+    .then(([placa, proc]) => { h265Diz = { placa, processador: proc }; });
+}
+export const h265DoAparelho = () => (typeof h265Diz === 'object' ? h265Diz : null);
+
 // o PC e o navegador (vai no topo do relatório)
 function ambiente(gl) {
   let gpu = null;
