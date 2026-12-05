@@ -1147,7 +1147,7 @@ export class LanAdmin {
     const q = busca.trim().toLowerCase();
     const grupo = { pago: ['pago', 'pacote'], banco: ['banco'], liberado: ['liberado', 'marcado', 'ateNovo'] };
     return (this.hi?.linhas || []).filter((l) => (!maquina || l.maquina === maquina)
-      && (!tipo || (tipo === 'falhou' ? ['naoPagou', 'cancelado', 'devolver'].includes(l.situacao) : grupo[tipo].includes(l.tipo)))
+      && (!tipo || (tipo === 'falhou' ? ['naoPagou', 'cancelado', 'devolver', 'naoJogou', 'desmarcado', 'encerradoSemJogar'].includes(l.situacao) : grupo[tipo].includes(l.tipo)))
       && (!q || l.conta.toLowerCase().includes(q)));
   }
 
@@ -1157,7 +1157,7 @@ export class LanAdmin {
     return `<div class="lanadm-hi-filtros">
         ${seg('hi-dias', f.dias, [[7, '7 dias'], [30, '30 dias'], [90, '90 dias'], [0, 'Tudo']])}
         ${seg('hi-maquina', f.maquina, [['', 'PS5 e PC'], ['ps5', 'PS5'], ['pc', 'PC']])}
-        ${seg('hi-tipo', f.tipo, [['', 'Todos'], ['pago', 'Pagos'], ['banco', 'Banco de horas'], ['liberado', 'Liberados'], ['falhou', 'Não pagos / cancelados']])}
+        ${seg('hi-tipo', f.tipo, [['', 'Todos'], ['pago', 'Pagos'], ['banco', 'Banco de horas'], ['liberado', 'Liberados'], ['falhou', 'Não valeram']])}
         <div class="lanadm-linha lanadm-hi-busca">
           <input name="hi-busca" placeholder="Procurar conta" autocomplete="off" spellcheck="false" value="${esc(f.busca)}">
           <button type="button" class="ghost-btn" data-acao="hi-atualizar" title="Ler de novo">Atualizar</button>
@@ -1183,12 +1183,14 @@ export class LanAdmin {
     const TIPO = { pago: ['Pago', 'verde'], pacote: ['Pacote', 'roxo'], banco: ['Banco de horas', 'amarelo'], liberado: ['Liberado', 'azul'], marcado: ['Marcado', 'azul'], ateNovo: ['Até alguém novo', 'azul'] };
     const SIT = {
       jogou: ['Jogou', 'cinza'], agora: ['Jogando agora', 'verde'], vem: ['Vem aí', 'azul'], encerrado: ['Encerrado antes', 'amarelo'],
-      esperando: ['Esperando entrar', 'azul'], pagando: ['Pagando', 'amarelo'], naoPagou: ['Não pagou', 'vermelho'], cancelado: ['Cancelado', 'cinza'], devolver: ['Pagou tarde: devolver', 'vermelho'],
+      esperando: ['Esperando entrar', 'azul'], naoJogou: ['Não jogou', 'vermelho'], desmarcado: ['Desmarcado', 'cinza'], encerradoSemJogar: ['Encerrado sem jogar', 'cinza'], pagando: ['Pagando', 'amarelo'], naoPagou: ['Não pagou', 'vermelho'], cancelado: ['Cancelado', 'cinza'], devolver: ['Pagou tarde: devolver', 'vermelho'],
     };
     const lista = this.filtroHistorico();
     // os números do que está filtrado: horas que valeram (pagas e liberadas), o que a Stripe cobrou, os não pagos
-    const valeu = (l) => ['jogou', 'agora'].includes(l.situacao) && l.fim; // o encerrado não diz até quando foi
-    const ms = (l) => Math.max(0, Math.min(l.fim, this.agoraDe()) - l.inicio);
+    // o encerrado só conta medido pelos relatórios (sem eles não se sabe até quando foi)
+    const valeu = (l) => l.fim && (['jogou', 'agora'].includes(l.situacao) || (l.situacao === 'encerrado' && l.jogouMs != null));
+    // o jogado de verdade (relatórios) quando o servidor mediu; senão o tempo da vez
+    const ms = (l) => l.jogouMs ?? Math.max(0, Math.min(l.fim, this.agoraDe()) - l.inicio);
     const pagasMs = lista.filter((l) => valeu(l) && ['pago', 'pacote', 'banco'].includes(l.tipo)).reduce((s, l) => s + ms(l), 0);
     const livresMs = lista.filter((l) => valeu(l) && ['liberado', 'marcado'].includes(l.tipo)).reduce((s, l) => s + ms(l), 0);
     const stripe = lista.reduce((s, l) => s + (l.centavos || 0), 0);
@@ -1216,12 +1218,15 @@ export class LanAdmin {
       const [tn, tc] = TIPO[l.tipo] || [l.tipo, 'cinza'];
       let [sn, sc] = SIT[l.situacao] || [l.situacao, 'cinza'];
       // no marcado e no banco de horas, o expira 0 também é o desmarcar
-      if (l.situacao === 'encerrado' && (l.tipo === 'marcado' || l.tipo === 'banco')) sn = 'Encerrado ou desmarcado';
+      if (l.situacao === 'encerrado' && l.jogouMs == null && (l.tipo === 'marcado' || l.tipo === 'banco')) sn = 'Encerrado ou desmarcado';
+      // medido pelos relatórios: quanto jogou de verdade (no banco de horas, quanto usou)
+      if (l.jogouMs >= 60_000) sn = `${l.tipo === 'banco' ? 'Usou' : 'Jogou'} ${dur(l.jogouMs)}${l.situacao === 'encerrado' ? ' · encerrado' : l.situacao === 'agora' ? ' · agora' : ''}`;
+      if (l.situacao === 'naoJogou' && l.tipo === 'banco') sn = 'Não usou';
       const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
       // o pacote não pago (vários dias) e o que foi tentado num dia para outro: o dia escolhido
       const para = l.dias ? `pacote de ${l.horas} h, ${dm(l.inicio)} a ${dm(l.fim)}` : diaDe(l.inicio) !== d ? `para ${dm(l.inicio)}` : '';
       const quanto = l.dias ? '' : l.fim ? dur(Math.max(0, l.fim - l.inicio)) : l.minutos ? `${dur(l.minutos * 60_000)} liberado${l.minutos >= 60 ? 's' : ''}` : 'sem fim';
-      html += `<li class="${l.situacao === 'agora' ? 'agora' : ''}${['naoPagou', 'cancelado'].includes(l.situacao) ? ' apagada' : ''}">
+      html += `<li class="${l.situacao === 'agora' ? 'agora' : ''}${['naoPagou', 'cancelado', 'desmarcado', 'encerradoSemJogar'].includes(l.situacao) ? ' apagada' : ''}">
         <span class="lanadm-hora">${hora(l.inicio)}<small>${l.fim ? hora(l.fim) : '—'}</small></span>
         <span class="lanadm-tag ${l.maquina}">${MAQ[l.maquina] || l.maquina}</span>
         <span class="lanadm-nome"><button type="button" class="lanadm-hi-conta" data-acao="hi-conta" data-conta="${esc(l.conta)}" title="Ver só ${esc(l.conta)}">${esc(l.conta)}</button><small>${[para, quanto, l.jogoNome ? esc(l.jogoNome) : ''].filter(Boolean).join(' · ')}</small></span>

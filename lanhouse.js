@@ -1457,6 +1457,7 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     const quando = (l) => (['naoPagou', 'pagando'].includes(l.situacao) && l.criada ? Math.min(l.criada, l.inicio) : l.inicio);
     for (const l of linhas) l.quando = quando(l);
     linhas.sort((a, b) => b.quando - a.quando);
+    await medirJogado(sala, linhas, desde, agora);
     // o valor do checkout na linha mais antiga dele (um pacote vira várias linhas)
     const vistas = new Set();
     for (const l of [...linhas].reverse()) {
@@ -1469,6 +1470,65 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
       delete l.pacote;
     }
     return { linhas, dias, semStripe: !CHAVE };
+  }
+
+  // Quem jogou de verdade dentro de cada linha do histórico (pedido de 2026-12-05: "você consegue ver no relatório
+  // quem realmente jogou, então dá para ter a certeza"). Os relatórios de quem joga (jogo-diag.js: uma amostra com
+  // imagem a cada 2 s, enviado a cada minuto) dizem de quando a quando a conta jogou; a parte deles dentro da vez é o
+  // jogado (jogouMs). Com isso: o encerrado/desmarcado sem nada jogado vira "desmarcado" (marcado, banco de horas) ou
+  // "encerrado sem jogar"; a hora que passou sem ninguém jogar vira "não jogou". Os relatórios ficam 60 dias no
+  // banco: antes disso (ou sem banco) a linha fica como estava (sem jogouMs).
+  const TETO_ANTIGO = 900; // antes das partes o relatório guardava só as últimas 900 amostras: conta tudo como jogado
+  async function medirJogado(sala, linhas, desde, agora) {
+    if (!banco.lerSessoesJoga) return;
+    let sessoes;
+    try {
+      sessoes = await banco.lerSessoesJoga(sala, Math.max(0, desde - 86400_000));
+    } catch (err) {
+      console.warn('[lan] histórico: relatórios', err.code || err.message);
+      return;
+    }
+    if (!sessoes.length) return;
+    const desdeRel = Math.min(...sessoes.map((s) => s.a)); // antes do relatório mais velho não dá para saber
+    // o nome do relatório ("Rodrigo13111 (jogar)") vira a conta; sem os espaços também vale
+    const norm = (n) => String(n || '').toLowerCase().replace(/\s*\((jogar|tv)\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    const porConta = new Map();
+    for (const s of sessoes) {
+      const b = Math.min(s.b, agora);
+      const a = Math.min(s.a - 60_000, b); // o 1º envio já leva o 1º minuto
+      const fator = s.amostras === TETO_ANTIGO ? 1 : Math.min(1, (s.amostras * 2000) / Math.max(1, b - a));
+      for (const k of new Set([norm(s.nome), norm(s.nome).replace(/ /g, '')])) {
+        (porConta.get(k) || porConta.set(k, []).get(k)).push({ a, b, fator });
+      }
+    }
+    for (const l of linhas) {
+      if (!['jogou', 'agora', 'encerrado'].includes(l.situacao)) continue;
+      const ini = l.inicio;
+      // cortado antes de começar: ninguém jogou
+      if (l.situacao === 'encerrado' && ini >= agora) {
+        l.situacao = l.tipo === 'marcado' || l.tipo === 'banco' ? 'desmarcado' : 'encerradoSemJogar';
+        continue;
+      }
+      // o "até alguém novo" não guarda o fim: até 12 h depois, ou até a próxima vez da mesma conta na máquina
+      let fim = l.fim;
+      if (!fim) {
+        const prox = linhas.filter((x) => x !== l && x.conta === l.conta && x.maquina === l.maquina && x.inicio > ini).map((x) => x.inicio);
+        fim = Math.min(ini + 12 * HORA, agora, ...prox);
+      }
+      fim = Math.min(fim, agora);
+      if (fim <= ini || ini < desdeRel - HORA) continue;
+      const lista = porConta.get(l.conta) || porConta.get(l.conta.replace(/ /g, '')) || [];
+      let ms = 0;
+      for (const s of lista) {
+        const a = Math.max(ini, s.a), b = Math.min(fim, s.b);
+        if (b > a) ms += (b - a) * s.fator;
+      }
+      l.jogouMs = Math.round(Math.min(ms, fim - ini));
+      if (l.jogouMs < 60_000) {
+        if (l.situacao === 'encerrado') l.situacao = l.tipo === 'marcado' || l.tipo === 'banco' ? 'desmarcado' : 'encerradoSemJogar';
+        else if (l.situacao === 'jogou') l.situacao = 'naoJogou';
+      }
+    }
   }
 
   // O funil para o dono: aparelhos distintos em cada etapa hoje e nos últimos 7 dias ({ etapas, hoje: {etapa: n},

@@ -328,6 +328,23 @@ async function guardarRelatorio(r) {
   }
 }
 
+// os relatórios de quem joga numa sala desde "desde" (ms), sem o conteúdo: { nome, amostras, a, b } (a = 1º envio,
+// b = último). Para o histórico de reservas saber quem jogou de verdade dentro da vez (lanhouse.js historico).
+async function lerSessoesJoga(sala, desde = 0) {
+  const amostrasDe = (resumo) => {
+    try { return (typeof resumo === 'string' ? JSON.parse(resumo) : resumo)?.amostras || 0; } catch { return 0; }
+  };
+  if (!pool) {
+    return Object.values(relatoriosArq.mapa).filter((v) => v.lado === 'joga' && v.sala === sala && Date.parse(v.mudou) >= desde)
+      .map((v) => ({ nome: v.nome, amostras: amostrasDe(v.resumo), a: Date.parse(v.criado), b: Date.parse(v.mudou) }));
+  }
+  const [linhas] = await pool.query(
+    "SELECT nome, resumo, UNIX_TIMESTAMP(criado_em) * 1000 AS a, UNIX_TIMESTAMP(mudou_em) * 1000 AS b FROM sala3d_relatorios WHERE lado = 'joga' AND sala = ? AND mudou_em >= FROM_UNIXTIME(?)",
+    [sala, Math.floor(desde / 1000)],
+  );
+  return linhas.map((l) => ({ nome: l.nome, amostras: amostrasDe(l.resumo), a: Number(l.a), b: Number(l.b) }));
+}
+
 // os mais recentes primeiro, sem o conteúdo
 async function listarRelatorios(limite = 50) {
   if (!pool) {
@@ -612,4 +629,4 @@ async function encerrar() {
   await pool.end().catch(() => {});
 }
 
-module.exports = { iniciar, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, buscarContas, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, lerRecebidos, salvarRecebido, apagarRecebido, encerrar };
+module.exports = { iniciar, lerSessoesJoga, lerSala, salvarSala, lerSaldo, guardarSaldo, guardarRelatorio, listarRelatorios, lerRelatorio, lerConta, buscarContas, criarConta, trocarSenhaConta, lerReservas, salvarReserva, lerTestes, salvarTeste, apagarTestes, jaPagou, salvarWhatsapp, listarWhatsapp, salvarInstagram, lerInstagrams, lerHoras, salvarHoras, marcarFunil, lerFunil, somarTempo, lerTempo, lerRecebidos, salvarRecebido, apagarRecebido, encerrar };
