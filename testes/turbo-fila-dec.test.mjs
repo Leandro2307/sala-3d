@@ -6,8 +6,14 @@ import assert from 'node:assert/strict';
 import { limiteFilaDec } from '../public/js/turbo.js';
 
 test('decodificador rápido aguenta a rajada inteira', () => {
-  assert.equal(limiteFilaDec(4), 36);
+  assert.equal(limiteFilaDec(4), 75);
   assert.equal(limiteFilaDec(10), 36);
+});
+
+test('iPhone a 6 ms não joga fora a rajada de 37 quadros (João vitor, 2026-12-05)', () => {
+  assert.ok(limiteFilaDec(6) >= 37);
+  assert.ok(limiteFilaDec(6) * 6 <= 300, 'esvazia em até ~300 ms');
+  assert.equal(limiteFilaDec(1), 75); // teto
 });
 
 test('celular de 10–14 ms não joga fora a rajada de 9 quadros do Wi-Fi', () => {

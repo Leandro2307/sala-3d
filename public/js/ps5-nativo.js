@@ -56,7 +56,7 @@ export const bandaDaImagem = (altura) => BANDA[altura] || BANDA[1080];
 // da sessão do PS5 (o H.264 precisa de mais que o H.265 para a mesma imagem: não passa do que ele manda,
 // como TETO_RECOD_H264 no codificador do Chrome); o piso é o mesmo do turbo (bandaMinDe em turbo.js).
 const RECOD_MAX = { 540: 6000, 720: 10000 };
-const RECOD_MIN = { 540: 800, 720: 1500, 1080: 2500 };
+const RECOD_MIN = { 540: 500, 720: 1500, 1080: 2500 };
 const RECOD_SOLTAR_MS = 5000; // ninguém mais pedindo a imagem recodificada: a placa para depois disso
 // o Remote Play vai até 1080p (os testes de 1440p e 4K saíram: o PS5 recusava)
 const IMAGENS = [[720, 60], [720, 30], [1080, 60], [1080, 30]];

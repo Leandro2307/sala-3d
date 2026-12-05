@@ -28,3 +28,45 @@ test('já soltou quadros, ou foi para o processador porque a placa segurou: nada
   assert.equal(largar({ procDeCara: false, ajusteDec: 2, saiuDoDec: 0, dec: null }).ok, false);
   assert.equal(largar({ procDeCara: true, ajusteDec: 0, saiuDoDec: 0, dec: null }).ok, false);
 });
+
+// A imagem do turbo verde (teste do Paulo, 2026-12-05: Android 10, Mali-G57, Samsung Internet, só no processador):
+// a 1ª vez pede um quadro-chave; de novo logo depois, no processador, volta à placa e não usa mais o processador
+const verde = () => {
+  const ev = [];
+  const s = { dec: { state: 'configured', close() { this.state = 'closed'; } }, ajusteDec: 2, procDeCara: true, conta: { decMs: [9] }, pendentes: new Map([[1, {}]]), cfgAtual: { codec: 'avc1.640020' } };
+  const t = { s, ev, chaves: 0, configurou: 0, semProcessador: false, processadorDeCara: true, onEvento: (x) => ev.push(x) };
+  t.pedirChave = () => { t.chaves++; };
+  t.configurarDec = () => { t.configurou++; s.dec = { state: 'configured' }; };
+  return t;
+};
+
+test('imagem verde no processador: quadro-chave, e de novo em seguida volta à placa', () => {
+  const t = verde();
+  assert.equal(TurboRecebe.prototype.telaVerde.call(t), true);
+  assert.equal(t.chaves, 1);
+  assert.equal(t.s.ajusteDec, 2);
+  assert.equal(t.semProcessador, false);
+  assert.equal(TurboRecebe.prototype.telaVerde.call(t), true);
+  assert.equal(t.s.ajusteDec, 4);
+  assert.equal(t.semProcessador, true);
+  assert.equal(t.processadorDeCara, false);
+  assert.equal(t.configurou, 1);
+  assert.equal(t.s.pendentes.size, 0);
+});
+
+test('imagem verde na placa: só pede quadro-chave, não muda o decodificador', () => {
+  const t = verde();
+  t.s.ajusteDec = 0;
+  TurboRecebe.prototype.telaVerde.call(t);
+  TurboRecebe.prototype.telaVerde.call(t);
+  assert.equal(t.chaves, 2);
+  assert.equal(t.s.ajusteDec, 0);
+  assert.equal(t.semProcessador, false);
+  assert.equal(t.configurou, 0);
+});
+
+// O socorro pedia no mínimo 1500 kbps; no Paulo chegavam ~920 e o turbo desistia 4× (2026-12-05)
+test('socorro do turbo pede abaixo de 1500 kbps quando a rede leva menos', () => {
+  assert.equal(TurboRecebe.prototype.bandaDoSocorro.call({}, { rxBons: [922] }), 553);
+  assert.equal(TurboRecebe.prototype.bandaDoSocorro.call({}, { rxBons: [300] }), 500);
+});

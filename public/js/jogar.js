@@ -1960,7 +1960,7 @@ function vigiarProcessador(t) {
   proc.amostras.push(t.decMs);
   if (proc.amostras.length < PROC_AMOSTRAS) return;
   const m = proc.amostras.splice(0).sort((a, b) => a - b)[PROC_AMOSTRAS >> 1];
-  if (m <= PROC_BOM_MS && !proc.visto) {
+  if (m <= PROC_BOM_MS && !proc.visto && !turboRecebe.semProcessador) {
     proc.visto = true;
     try { localStorage.setItem(PROC_CHAVE, String(Date.now() + FRACO_DIAS * 86_400_000)); } catch { /* sem armazenamento */ }
     if (!turboRecebe.processadorDeCara) diagJogo.evento('aparelho: o processador dá conta — o turbo já começa nele', { decMs: m, altura: t.altura });
@@ -2590,7 +2590,29 @@ function vigiarSom(r) {
 
 // Tela verde, preta ou parada com os quadros chegando, e o codec do vídeo normal mudando: vira evento (uma vez por
 // vez que começa), com o que estava ligado. Pedido de 2026-12-05 (Matheus, tablet Mali-G57 com tela verde).
-const olhoTela = { verde: 0, preta: 0, parada: 0, avisou: new Set(), codec: null };
+const olhoTela = { verde: 0, preta: 0, parada: 0, avisou: new Set(), codec: null, turboVerde: 0 };
+// O turbo com pedaços da tela em verde puro (o decodificador soltando Y/U/V zerados): no Paulo (2026-12-05, Android 10,
+// Mali-G57, Samsung Internet) era 25–80% da tela, com o resto do jogo aparecendo — o "tela verde" acima (metade sem
+// contraste) não pegava. Grama de jogo não conta (olharImagem só soma o verde com vermelho e azul quase zero).
+// Duas amostras seguidas (~4 s): o turbo pede um quadro-chave e, de novo no processador, volta à placa (turbo.js
+// telaVerde) e o aparelho fica marcado por FRACO_DIAS para não começar mais no processador.
+const VERDE_CHAVE = 'jogar-dec-verde';
+try { turboRecebe.semProcessador = ANDROID && Number(localStorage.getItem(VERDE_CHAVE)) > Date.now(); } catch { /* sem armazenamento */ }
+function olharTurboVerde(im) {
+  const verde = turboRecebe.ligado && im.fonte === 'turbo' && (im.verdePct >= 25 || im.verdeEmbaixoPct >= 50);
+  olhoTela.turboVerde = verde ? olhoTela.turboVerde + 1 : 0;
+  if (olhoTela.turboVerde < 2) return;
+  olhoTela.turboVerde = 0;
+  const antes = turboRecebe.semProcessador;
+  if (!turboRecebe.telaVerde()) return;
+  if (!antes && turboRecebe.semProcessador) {
+    turboRecebe.processadorDeCara = false;
+    try {
+      localStorage.setItem(VERDE_CHAVE, String(Date.now() + FRACO_DIAS * 86_400_000));
+      localStorage.removeItem(PROC_CHAVE);
+    } catch { /* sem armazenamento */ }
+  }
+}
 function vigiarImagem(r) {
   const im = r?.imagem;
   const codec = String(r?.codec || '').split(';')[0].replace('video/', '') || null;
@@ -2612,6 +2634,7 @@ function vigiarImagem(r) {
     }
   };
   contar('verde', (im.verdePct >= 50 && im.contraste < 25) || im.verdeEmbaixoPct >= 80, 'tela verde');
+  olharTurboVerde(im);
   contar('preta', im.pretoPct >= 97 && qps > 10, 'tela preta com quadros chegando (ou o jogo carregando)');
   // a mesma imagem por 3 amostras (~6 s) com quadros "chegando": o que a pessoa vê é travado (um menu parado também
   // fica igual, por isso só a partir de 3 e com o contraste de uma imagem de jogo)

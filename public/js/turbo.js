@@ -94,7 +94,9 @@ const ENTREGA_OK = 0.85;
 // O piso da banda (bps) de cada altura. Era 60% da banda do tamanho (6 Mbps em 1080p, 3,6 em 720p): no
 // relatório de 2026-11-18 (lorrel, 12 min em 720p, PC no Wi-Fi de 2,4 GHz) a banda ficou presa nos 3,6
 // com a fila cheia e 2.883 quadros pulados — a rede levava menos que o piso.
-const bandaMinDe = (h) => (h >= 1000 ? 2_500_000 : h >= 700 ? 1_500_000 : 800_000);
+// O 540p era 800 kbps: no teste do Paulo (2026-12-05 18:51, Wi-Fi levando ~0,9 Mbps) o turbo pedia mais do que
+// chegava, a fila não baixava no menor tamanho e ele desistiu 4× para um vídeo normal ainda pior (1–11 qps).
+const bandaMinDe = (h) => (h >= 1000 ? 2_500_000 : h >= 700 ? 1_500_000 : BANDA_PISO_KBPS * 1000);
 // PC direto: o piso da banda da ponte (kbps). Era 60% da máxima — 12 Mbps em 1080p a 60 qps, 18 a 120 —,
 // e o caminho até o lorrel levava ~6: fila de 120–230 ms e um quadro-chave por segundo (2026-11-18).
 const PONTE_MIN_KBPS = 2000;
@@ -193,6 +195,10 @@ const alvoCodificador = (s, banda) => Math.round(banda / Math.min(1, Math.max(SA
 const PARADA_MS = 700; // sem o canal andar nada
 const PARADA_INICIO_MS = 1200; // nos primeiros REPASSE_GRACA_MS (a conexão ainda trocando de caminho)
 const PARADA_BANDA = 0.6;
+// a imagem verde de novo até este tempo depois do quadro-chave pedido: é o decodificador (TurboRecebe.telaVerde)
+const VERDE_DE_NOVO_MS = 15_000;
+// o menor pedido de banda depois de o canal parar (era 1500, o piso do 720p: acima do que a rede do Paulo levava)
+const BANDA_PISO_KBPS = 500;
 const PARADA_TETO_MS = 60_000; // por quanto tempo a banda não passa de PARADA_TETO do que ela era
 const PARADA_TETO = 0.85;
 const PARADA_ESPERA_MS = 2 * 60_000; // e o repasse não é tentado de novo (era 5 min: o resto fica com o teto, abaixo)
@@ -245,8 +251,12 @@ const DEC_FILA_RAJADA = 36; // ...esvazia uma rajada deste tamanho em menos de 0
 // apertada: meio segundo ou mais de imagem parada) — a travada curta virava longa.
 const DEC_FILA_MS = 300;
 const DEC_SEM_MEDIDA_MS = 20; // antes do primeiro quadro sair do decodificador
+// O rápido também pelo tempo, até este teto (~1,25 s de jogo). 2026-12-05 13:40 (João vitor, iPhone a
+// 6 ms por quadro): uma rajada de 37 quadros passou dos 36 e foi jogada fora — esvaziaria em ~220 ms, e a
+// espera do quadro-chave, com a ida e volta de 140 ms dele, deixou a imagem parada bem mais que isso.
+const DEC_FILA_TETO = 75;
 export function limiteFilaDec(decMs) {
-  if (decMs != null && decMs <= DEC_RAPIDO_MS) return DEC_FILA_RAJADA;
+  if (decMs != null && decMs <= DEC_RAPIDO_MS) return Math.max(DEC_FILA_RAJADA, Math.min(DEC_FILA_TETO, Math.round(DEC_FILA_MS / Math.max(decMs, 4))));
   const ms = decMs > 0 ? decMs : DEC_SEM_MEDIDA_MS;
   return Math.max(DEC_FILA_MAX, Math.min(DEC_FILA_RAJADA, Math.round(DEC_FILA_MS / ms)));
 }
@@ -1370,7 +1380,7 @@ export class TurboEnvio {
     s.trocando = true;
     const rx = s.ajuste.rxs?.length ? Math.max(...s.ajuste.rxs) : null;
     const aprendido = this.lembrarCorte(s.id, rx);
-    const kbps = Math.round(Math.max(1500, Math.min(8000, (rx || 5000) * PARADA_BANDA)));
+    const kbps = Math.round(Math.max(BANDA_PISO_KBPS, Math.min(8000, (rx || 5000) * PARADA_BANDA)));
     const tetoKbps = rx ? Math.max(kbps, Math.round(rx * PARADA_TETO)) : 5000;
     this.lembrarQueda(s.id, true, agora - s.inicioEm > REPASSE_BOM_MS, { kbps, tetoKbps });
     this.onEvento?.(s.id, 'turbo: o canal parou com o PS5 repassado — codificando aqui com menos banda', { paradoMs: Math.round(parado), filaKB: Math.round(fila / 1024), rxKbps: rx, bandaInicialKbps: kbps, tetoKbps, aprendidoKbps: aprendido, ps5Kbps: Number(s.ps5?.kbps) || null, rttMs: s.rede?.rttMs ?? null, familia: s.rede?.familia ?? null });
@@ -2125,6 +2135,8 @@ export class TurboRecebe {
     // quadros de novo: o /jogar liga num Android que já mostrou isso (jogar.js PROC_CHAVE). Recusado pelo
     // processador antes do 1º quadro, volta à placa (largarProcDeCara). Vale na próxima vez que o turbo ligar.
     this.processadorDeCara = false;
+    // o processador deste aparelho solta a imagem verde (telaVerde): o turbo fica na placa, mesmo segurando quadros
+    this.semProcessador = false;
     // formas de teste (TV, tv.js): os codecs pedidos exatamente assim (sem conferir o isConfigSupported) e
     // a imagem codificada no PC mesmo quando o PS5 caberia repassado. Valem na próxima vez que o turbo ligar.
     this.codecsForcados = null;
@@ -2162,7 +2174,7 @@ export class TurboRecebe {
   // a banda (kbps) que o socorro pede: uma fração do que chegava bem nos últimos segundos
   bandaDoSocorro(s) {
     const rx = s?.rxBons?.length ? Math.max(...s.rxBons) : null;
-    return Math.round(Math.max(1500, Math.min(6000, (rx || 5000) * PARADA_BANDA)));
+    return Math.round(Math.max(BANDA_PISO_KBPS, Math.min(6000, (rx || 5000) * PARADA_BANDA)));
   }
 
   // A imagem parou ou nunca veio: antes de desistir, uma vez, pede a quem compartilha para codificar lá com
@@ -2232,9 +2244,10 @@ export class TurboRecebe {
       rtt: [], pingEm: 0,
       relogios: [], // { rtt, dif }: dos pongs com a hora de lá (versão 2)
       dif: null, // relógio de quem compartilha − o meu, do pong de menor ida e volta
-      // o decodificador segurando quadros (segurando): 0 como veio, 1 SPS reescrito, 2 processador, 3 nada a fazer
-      ajusteDec: this.processadorDeCara ? 2 : 0,
-      procDeCara: !!this.processadorDeCara, // começou no processador sem a placa ter segurado (largarProcDeCara)
+      // o decodificador segurando quadros (segurando): 0 como veio, 1 SPS reescrito, 2 processador, 3 nada a fazer,
+      // 4 de volta à placa porque o processador soltava a imagem verde (telaVerde)
+      ajusteDec: this.processadorDeCara && !this.semProcessador ? 2 : 0,
+      procDeCara: !!this.processadorDeCara && !this.semProcessador, // começou no processador sem a placa ter segurado (largarProcDeCara)
       spsReescrito: false, // o SPS foi reescrito já ao configurar (configurarDec)
       filaDec: [], // a fila do próprio decodificador (decodeQueueSize) a cada quadro: separa lento de segurando
       rxBytes: 0, rxEm: 0, // o que chegou desde o último aviso de fila (vai como rx para quem compartilha)
@@ -2332,6 +2345,7 @@ export class TurboRecebe {
     // a mesma configuração que já está no decodificador: nada muda (reconfigurar faria esperar um quadro-chave)
     const c = s.cfgAtual;
     if (c && s.dec?.state === 'configured' && c.codec === m.cfg.codec && c.w === m.cfg.w && c.h === m.cfg.h && c.description === m.cfg.description && mesmaCor(c.cor, m.cfg.cor)) return;
+    if (c?.codec !== m.cfg.codec) s.acelOk = undefined; // outro codec: a aceleração ainda não provou nada com ele
     s.cfgAtual = m.cfg;
     this.configurarDec(s);
   }
@@ -2406,6 +2420,37 @@ export class TurboRecebe {
     return true;
   }
 
+  // A imagem do turbo saiu verde (o /jogar olha a tela a cada ~2 s: jogar.js olharTurboVerde). Teste do Paulo
+  // (2026-12-05 18:51, Android 10, Mali-G57, Samsung Internet): só no decodificador do processador, 20 de 46
+  // amostras com metade da tela verde pura, sem nenhum quadro perdido; na placa e no vídeo normal, nada. A 1ª vez
+  // pede um quadro-chave (um defeito de passagem some com ele); de novo em VERDE_DE_NOVO_MS, no processador,
+  // volta à placa e não usa mais o processador (semProcessador). true: fez alguma coisa.
+  telaVerde() {
+    const s = this.s;
+    if (!s || !s.dec) return false;
+    const agora = performance.now();
+    const proc = s.ajusteDec === 2;
+    if (proc && s.verdeEm && agora - s.verdeEm < VERDE_DE_NOVO_MS) {
+      s.verdeEm = 0;
+      this.semProcessador = true;
+      this.processadorDeCara = false;
+      s.ajusteDec = 4;
+      s.procDeCara = false;
+      this.onEvento?.('turbo: o processador soltava a imagem verde — de volta à placa', { codec: s.cfgAtual?.codec ?? null, decMs: mediana(s.conta.decMs) });
+      try { if (s.dec && s.dec.state !== 'closed') s.dec.close(); } catch { /* já fechado */ }
+      s.dec = null;
+      s.pendentes.clear();
+      this.configurarDec(s);
+      this.pedirChave(s, true);
+      return true;
+    }
+    s.verdeEm = agora;
+    this.onEvento?.('turbo: imagem verde, pedindo um quadro-chave', { processador: proc, codec: s.cfgAtual?.codec ?? null });
+    s.esperaChave = true;
+    this.pedirChave(s, true);
+    return true;
+  }
+
   // Nenhuma aceleração aceitou o H.265 (TV LG webOS com Chrome 120, teste de 2026-11-23 00:42: "Unsupported
   // configuration" nas três): liga de novo pedindo só H.264, em vez de esperar a desistência por falta de imagem
   recusouHevc(s, err) {
@@ -2424,6 +2469,10 @@ export class TurboRecebe {
     // pode passar no configure e falhar no quadro de verdade): também passa para a próxima
     const recusou = /unsupported configuration|not ?supported/i.test(msg) || err?.name === 'NotSupportedError';
     if (!recusou && (s.saiuDoDec || 0) > 0) return false;
+    // Errou logo depois de um reset (fila jogada fora), com a aceleração que já vinha decodificando: não é
+    // ela (2026-12-05, iPhone do João vitor: "Decoding task failed" e foi para o nível 4.2 sem precisar).
+    // Recomeça com a mesma, pelo caminho de errosDec.
+    if (!recusou && s.acelOk === (s.acel || 0)) return false;
     if ((s.acel || 0) >= this.aceleracoes.length - 1 || s.ajusteDec === 2) return false;
     s.acel = (s.acel || 0) + 1;
     try { if (s.dec && s.dec.state !== 'closed') s.dec.close(); } catch { /* já fechado */ }
@@ -2467,6 +2516,8 @@ export class TurboRecebe {
       // o SPS reescrito é só do H.264 (avcC); no H.265 vai direto para o processador. Já reescrito ao
       // configurar e segurando assim mesmo: o processador
       let passo = s.ajusteDec === 0 && !s.spsReescrito && d && !ehHevc(cfg.codec) && descricaoSemReordenar(d) ? 1 : 2;
+      // o processador daqui já soltou imagem verde (telaVerde): segurando é melhor que verde
+      if (passo === 2 && this.semProcessador) passo = 3;
       if (passo === 2) {
         const r = await VideoDecoder.isConfigSupported({ codec: cfg.codec, ...(d ? { description: d } : {}), optimizeForLatency: true, hardwareAcceleration: 'prefer-software' }).catch(() => null);
         if (this.s !== s) return;
@@ -2789,6 +2840,7 @@ export class TurboRecebe {
     }
     if (s.pendentes.size > 30) s.pendentes.clear();
     s.saiuDoDec = (s.saiuDoDec || 0) + 1;
+    s.acelOk = s.acel || 0; // esta aceleração já decodificou aqui (ver proximaAceleracao)
     s.errosDec = 0;
     // A tela está lenta (poucas voltas por segundo: ver Ritmo.lenta): esperar a volta só atrasa e joga
     // quadros fora. Vai direto, como sem o liso, até a tela voltar ao normal.
@@ -3172,7 +3224,7 @@ export class TurboRecebe {
       rttMinMs: s.relogios.length ? Math.round(Math.min(...s.relogios.map((x) => x.rtt)) * 10) / 10 : null,
       filaMs: s.filaMs, // a última fila mandada a quem compartilha (viagem p90 − a menor)
       // ver segurando: 'sps' = o SPS foi reescrito (já ao configurar, ou depois de segurar); 'processador'
-      decAjuste: s.ajusteDec ? ([null, 'sps', 'processador', 'sem-saida'][s.ajusteDec] ?? null) : s.spsReescrito ? 'sps' : null,
+      decAjuste: s.ajusteDec ? ([null, 'sps', 'processador', 'sem-saida', 'placa-verde'][s.ajusteDec] ?? null) : s.spsReescrito ? 'sps' : null,
       decAtrasou: s.conta.decAtrasou || 0, // vezes que a fila do decodificador foi jogada fora (DEC_FILA_MAX), no turbo todo
       // só as desta amostra: o selo (culpa.js) olhava o total e culpava o decodificador o jogo inteiro depois de uma vez
       // só (2026-11-26, wedneyMiguel: 90 s de "o decodificador não dá conta" decodificando em 4–15 ms)
