@@ -1325,14 +1325,19 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   // Daqui saem, por conta: os segundos de vez já pagos (aluguel/pacote/jogar agora pela Stripe e as horas do banco,
   // por dia e máquina, para descontar do tempo com a vez) e o que ela pagou pela Stripe (cada checkout uma vez, o
   // valor que a Stripe cobrou). O resto (o tempo liberado pelo dono) é o que se cobra por fora (server.js caixaLan).
-  const valorSessao = new Map(); // sessão da Stripe → centavos cobrados (não muda depois de paga)
+  // sessão da Stripe → { pago, centavos }: só o que a Stripe diz que foi pago (2026-12-05: o caixa somava R$ 649,80
+  // porque contava o valor de checkouts cancelados sem pagamento), menos o que já foi devolvido. Guarda o pago e o
+  // vencido (não mudam mais); o aberto pergunta de novo.
+  const valorSessao = new Map();
   async function centavosDe(sessao) {
     if (valorSessao.has(sessao)) return valorSessao.get(sessao);
     if (!CHAVE) return null;
     try {
-      const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(sessao)}`);
-      const v = Number(s.amount_total) || 0;
-      if (s.payment_status === 'paid') valorSessao.set(sessao, v);
+      const s = await stripe('GET', `checkout/sessions/${encodeURIComponent(sessao)}?expand[]=payment_intent.latest_charge`);
+      const pago = s.payment_status === 'paid';
+      const devolvido = Number(s.payment_intent?.latest_charge?.amount_refunded) || 0;
+      const v = { pago, centavos: pago ? Math.max(0, (Number(s.amount_total) || 0) - devolvido) : 0 };
+      if (pago || s.status === 'expired') valorSessao.set(sessao, v);
       return v;
     } catch (err) {
       console.warn('[lan] valor da sessão', sessao.slice(0, 20), err.message);
@@ -1345,29 +1350,40 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     if (caixaCache && caixaCache.sala === sala && caixaCache.ate > agora) return caixaCache.dados;
     const todas = await banco.lerReservas(0);
     const pagoSeg = []; // { conta, dia, maquina, seg }
-    const sessoes = new Map(); // sessão paga → conta
+    const sessoes = new Map(); // sessão → { conta, segs: [...] }
     for (const r of todas) {
       if (r.sala !== sala) continue;
-      const stripePaga = String(r.sessao || '').startsWith('cs_');
-      if (!stripePaga && r.sessao !== BANCO) continue;
-      // paga/usada; cancelada com fim cedo (o jogar agora que acabou) ou com expira 0 (o dono encerrou a vez paga)
+      const daStripe = String(r.sessao || '').startsWith('cs_');
+      if (!daStripe && r.sessao !== BANCO) continue;
+      // paga/usada; cancelada com fim cedo (o jogar agora que acabou) ou com expira 0 (o dono encerrou a vez paga).
+      // Da Stripe, só vale se ela confirmar o pagamento (abaixo)
       const valeu = ['paga', 'usada'].includes(r.status) || (r.status === 'cancelada' && (r.fimCedo || r.expira === 0));
       if (!valeu) continue;
-      if (stripePaga) sessoes.set(r.sessao, r.conta);
-      const ini = Math.max(r.inicio, stripePaga ? r.criada || 0 : 0);
+      const ini = Math.max(r.inicio, daStripe ? r.criada || 0 : 0);
       const fim = Math.min(r.fimCedo || r.inicio + HORA, agora);
-      if (fim > ini) pagoSeg.push({ conta: r.conta, dia: diaBr(ini), maquina: maquinaDe(r.maquina), seg: (fim - ini) / 1000 });
+      const seg = fim > ini ? { conta: r.conta, dia: diaBr(ini), maquina: maquinaDe(r.maquina), seg: (fim - ini) / 1000 } : null;
+      if (!daStripe) {
+        if (seg) pagoSeg.push(seg);
+        continue;
+      }
+      const x = sessoes.get(r.sessao) || { conta: r.conta, segs: [] };
+      if (seg) x.segs.push(seg);
+      sessoes.set(r.sessao, x);
     }
-    for (const m of movs.values()) if (m.sala === sala && m.motivo === 'compra' && m.status === 'ok' && m.sessao) sessoes.set(m.sessao, m.conta);
+    for (const m of movs.values()) if (m.sala === sala && m.motivo === 'compra' && m.status === 'ok' && m.sessao) sessoes.set(m.sessao, { conta: m.conta, segs: [] });
     const stripePorConta = {};
     let semValor = 0;
     const lista = [...sessoes];
     for (let i = 0; i < lista.length; i += 5) {
-      const valores = await Promise.all(lista.slice(i, i + 5).map(([s]) => centavosDe(s)));
-      lista.slice(i, i + 5).forEach(([, conta], j) => {
-        if (valores[j] == null) semValor++;
-        const c = stripePorConta[conta] || (stripePorConta[conta] = { centavos: 0, pagamentos: 0 });
-        c.centavos += valores[j] || 0;
+      const parte = lista.slice(i, i + 5);
+      const valores = await Promise.all(parte.map(([s]) => centavosDe(s)));
+      parte.forEach(([, x], j) => {
+        const v = valores[j];
+        if (v == null) semValor++; // sem resposta da Stripe: o tempo conta como pago (não cobra a mais)
+        else if (!v.pago) return;
+        pagoSeg.push(...x.segs);
+        const c = stripePorConta[x.conta] || (stripePorConta[x.conta] = { centavos: 0, pagamentos: 0 });
+        c.centavos += v?.centavos || 0;
         c.pagamentos++;
       });
     }
