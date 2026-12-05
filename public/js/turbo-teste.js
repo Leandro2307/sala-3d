@@ -691,7 +691,10 @@ export class TesteJoga {
       // o TURN: outra conexão, com o mesmo teste
       let turn = null;
       tab.turn = null;
-      const medirTurn = !noTurn && this.sonda && (curto ? !!direto.banda.quebrado : tudo || direto.rttMs > RTT_DIRETO_BOM || (!direto.banda.livre && direto.banda.tetoKbps < 10_000));
+      // curto: o TURN também com o direto longe (2026-12-04, Ueue no iPhone: 231 ms pelo direto, nota 0, e o TURN nem
+      // foi aberto; em 03/12 o rodrigo dava 285 ms direto e 65 pelo TURN). Só a ida e volta antes; a banda, se ganhar.
+      const longeDireto = curto && !direto.banda.quebrado && direto.rttMs > RTT_LONGE;
+      const medirTurn = !noTurn && this.sonda && (curto ? !!direto.banda.quebrado || longeDireto : tudo || direto.rttMs > RTT_DIRETO_BOM || (!direto.banda.livre && direto.banda.tetoKbps < 10_000));
       if (medirTurn) {
         this.onProgresso?.({ etapa: 'turn', texto: 'Abrindo o caminho pelo servidor (TURN)…' });
         tab.turn = { erro: null, degraus: [] };
@@ -705,6 +708,13 @@ export class TesteJoga {
           await com(esperar(curto ? 400 : 700));
           turn = { rttMs: r1(pct(tt.rtts, 0.5)), banda: null };
           tab.turn.rttInicioMs = turn.rttMs;
+          if (longeDireto && !(turn.rttMs < direto.rttMs * 0.75 && turn.rttMs < direto.rttMs - 40)) {
+            // a ida e volta pelo TURN não ganha com folga: não gasta os ~3 s da banda (o direto fica)
+            Object.assign(tab.turn, { rttMs: turn.rttMs, pulado: 'a ida e volta pelo TURN não ganha do direto' });
+            turn = null;
+          }
+        }
+        if (tt && turn) {
           turn.banda = await this.subir(tt, com, { curto, topoKbps, ps5Kbps: ola.ps5?.kbps ?? null, longe: turn.rttMs > RTT_LONGE, oscila: true, nome: 'pelo servidor (TURN)', etapa: 'turn', degraus: tab.turn.degraus });
           turn.rttMs = r1(pct(tt.rtts.slice(-12), 0.5));
           Object.assign(tab.turn, { rttMs: turn.rttMs, tetoKbps: turn.banda.tetoKbps, livre: turn.banda.livre, tremidoMs: turn.banda.confirma?.jogo?.tremidoMs ?? turn.banda.confirma?.tremidoMs ?? null, jogo: turn.banda.confirma?.jogo ?? null });
@@ -712,6 +722,7 @@ export class TesteJoga {
         this.fecharSonda(tt);
       }
       const qual = noTurn ? { caminho: 'turn', custos: null, porque: 'a conexão já é pelo servidor (TURN): não liga direto' } : escolherCaminho({ direto, turn });
+      if (tab.turn?.pulado) qual.porque = `${tab.turn.pulado} (${tab.turn.rttMs} x ${direto.rttMs} ms)`;
       const usado = qual.caminho === 'turn' && turn ? turn : direto;
       const banda = usado.banda;
       let n = 200;
@@ -1078,9 +1089,16 @@ export class MemoriaTeste {
 
   // Uma vez por dia (pedido de 2026-11-27: o teste rodava em toda entrada). O teste de hoje vale mesmo com a
   // ida e volta diferente (o turbo automático se acerta no jogo); pulado hoje, não roda de novo sozinho.
-  doDia(dono) {
+  // Exceção: a ida e volta de agora bem PIOR que a do teste (2026-12-04, rodrigo: testou às 13:50 com 49 ms e às 23:01
+  // jogou 12 min a 277 ms no direto, com o de hoje valendo; à noite o TURN dele dava 65). Aí mede de novo.
+  doDia(dono, rede = null) {
     const v = this.m.get(dono);
-    return v && dia(v.em) === dia(this.agora()) && !this.outraRede(v) ? v.r : null;
+    if (!v || dia(v.em) !== dia(this.agora()) || this.outraRede(v)) return null;
+    if (rede?.rttMs != null && v.rttMs != null && !rede.relay && rede.rttMs > RTT_DIRETO_BOM && rede.rttMs > Math.max(v.rttMs * 2, v.rttMs + 60)) {
+      this.porque = `a ida e volta piorou de ${v.rttMs} para ${Math.round(rede.rttMs)} ms`;
+      return null;
+    }
+    return v.r;
   }
 
   // O teste de hoje foi em outra rede do aparelho (2026-12-01: medido nos dados móveis e depois no Wi-Fi, ou o

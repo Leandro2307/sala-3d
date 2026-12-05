@@ -455,6 +455,17 @@ test('MemoriaTeste: uma vez por dia — o de hoje vale com outra ida e volta, e 
   assert.equal(amanha.pulouHoje('outro'), false);
 });
 
+test('MemoriaTeste: o de hoje não vale com a ida e volta bem pior (rodrigo, 04/12: 49 ms à tarde, 277 à noite)', () => {
+  const agora = new Date(2026, 11, 4, 13).getTime();
+  const m = new MemoriaTeste(() => agora, null);
+  m.guardar('lokao', { modo: 16 }, { rttMs: 49 });
+  assert.equal(m.doDia('lokao', { rttMs: 70 })?.modo, 16); // oscilou: vale
+  assert.equal(m.doDia('lokao', { rttMs: 20 })?.modo, 16); // melhorou: vale
+  assert.equal(m.doDia('lokao', { rttMs: 300, relay: { lado: 'aqui' } })?.modo, 16); // já pelo TURN: vale
+  assert.equal(m.doDia('lokao', { rttMs: 277 }), null);
+  assert.match(m.porque, /piorou de 49 para 277/);
+});
+
 // ------------------------------------------------------------ a rede que cai no meio do teste
 // 2026-11-30 10:32, ArTucunaré (celular): 3, 6 e 9 Mbps limpos a 39 ms; 12 e 10,5 com fila; a confirmação a 8,55
 // oscilou e, dali em diante, a rede dele perdeu 41–60% por ~20 s. O teste desceu até 4,8, mediu o TURN na mesma hora

@@ -30,6 +30,7 @@ import { precisaOferecer, oferecerAluguel } from './oferta-aluguel.js';
 import { Controle } from './controle.js';
 import { marcaAparelho } from './marca-aparelho.js';
 import { origemIg } from './origem-ig.js';
+import { sairDoAppDeDentro } from './navegador-externo.js';
 import { TurboRecebe, TTL_MS, vidaDoCanal, LISO_PCT, LISO_MAX } from './turbo.js';
 import { TurboAuto, TurboVolta, foraDoModo } from './turbo-auto.js';
 import { TesteJoga, MemoriaTeste, codecsDaqui } from './turbo-teste.js';
@@ -47,6 +48,7 @@ import { Ps5Touchpad, temTouchpadHid } from './ps5-touchpad.js';
 import { AvisoDoSite } from './aviso-site.js';
 import { isTouch } from './touch.js';
 import { AvisoDadosMoveis, nosDadosMoveis, tipoDeRede } from './aviso-dados-moveis.js';
+sairDoAppDeDentro(); // aberto dentro do Instagram/Facebook: oferece o Chrome/Safari antes de tudo
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -94,6 +96,8 @@ const st = {
 };
 let socket = null;
 let rtc = null;
+// Smart TV (o mesmo padrão do UA_TV do server.js, que manda a TV da página inicial para o /tv)
+const EH_TV = /smart[-_ ]?tv|android[^)]*\btv\b|tizen|web0s|webos|netcast|hbbtv|bravia|googletv|google tv|android tv|androidtv|\baft[a-z]{1,4}\b|crkey|chromecast|roku|vidaa|hisense|philipstv|nettv|tv bro|large screen|\bdtv\b|; ?tv[;)]|appletv|viera|aquos|opera tv|tvos/i.test(navigator.userAgent || '');
 let fundo = null; // o teste da conexão em segundo plano (diagnosticarFundo): { quem, key, promessa, naEntrada, desde }
 const video = $('#focus-video');
 const sink = $('#media-sink');
@@ -362,6 +366,9 @@ async function conectar() {
     },
   });
   rtc.semSincronia = !SINCRONIA; // a imagem não espera o som (rtc.somSolto)
+  // Smart TV no /jogar: só H.264, como no /tv (2026-12-04, Samsung/Tizen: o vídeo normal veio em H.265, ela não
+  // decodificou e levou 6 s até o PC voltar ao H.264). O mesmo padrão do UA_TV do server.js.
+  rtc.semHevc = EH_TV;
   rtc.onControle = receberDireto;
   rtc.onMicCaiu = () => {
     mic.ligado = false;
@@ -1572,6 +1579,7 @@ setInterval(() => { if (socket?.connected && diagJogo.jogandoAgora()) socket.emi
 let jogandoLa = null; // { key, video, cursorLivre, ps5 }
 const avisos = new Map();
 const tremores = { n: 0, como: {}, primeiro: false, desde: 0 };
+const gatilhosLog = { n: 0, desde: 0 };
 
 function receberVolta({ key, ev, de } = {}) {
   if (typeof key !== 'string' || !ev) return;
@@ -1594,13 +1602,19 @@ function receberVolta({ key, ev, de } = {}) {
     if (!tremores.primeiro) {
       Object.assign(tremores, { primeiro: true, desde: agora });
       diagJogo.evento('tremor do jogo chegou', { g: ev.g, p: ev.p, como, ...padVirtual.comoVibra() });
-    } else if (agora - tremores.desde > 10_000) {
+    } else if (agora - tremores.desde > 60_000) { // um resumo por minuto (era a cada 10 s: o relatório inchava)
       diagJogo.evento('tremores', { n: tremores.n, como: tremores.como });
       Object.assign(tremores, { n: 0, como: {}, desde: agora });
     }
   } else if (ev.t === 'gatilhos') {
     const foi = touchpad.gatilhos(ev.e, ev.d);
-    diagJogo.evento('gatilhos adaptativos chegaram', { e: ev.e?.[0], d: ev.d?.[0], dualsense: foi });
+    // o 1º e depois um resumo a cada 30 s (o jogo troca os gatilhos várias vezes por segundo)
+    const agora = performance.now();
+    gatilhosLog.n++;
+    if (!gatilhosLog.desde || agora - gatilhosLog.desde > 30_000) {
+      diagJogo.evento('gatilhos adaptativos chegaram', { e: ev.e?.[0], d: ev.d?.[0], dualsense: foi, n: gatilhosLog.n });
+      Object.assign(gatilhosLog, { n: 0, desde: agora });
+    }
   } else if (ev.t === 'cursor') {
     jogandoLa.cursorLivre = !!ev.livre;
     diagJogo.evento(ev.livre ? 'o jogo mostrou o cursor: mouse pela posição (menu)' : 'o jogo escondeu o cursor: mouse preso (câmera)');
@@ -1870,6 +1884,7 @@ function passarPara540(porque, dados = {}) {
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 720p ainda pesa aqui — 540p', { porque, ...dados });
   mandarAparelho();
+  avisarModo(); // o vídeo normal também menor
   marcarPesados();
   if (!jogandoLa) return;
   if (opcoesJogo.get('preset') === MODO_720 || !turboAuto.ligado) {
@@ -1890,6 +1905,7 @@ function passarPara720(porque, dados = {}) {
   turboAuto.modos = [MODO_720];
   diagJogo.evento('aparelho: o 1080p pesa demais aqui — 720p Turbo rápido', { porque, ...dados });
   mandarAparelho();
+  avisarModo(); // o vídeo normal também menor
   marcarPesados();
   if (!jogandoLa || !turboAuto.ligado) return;
   if (opcoesJogo.get('preset') !== MODO_720) aplicarPreset(MODO_720, `aparelho: ${porque}`);
@@ -1993,6 +2009,8 @@ function amostraDoAuto(resumo) {
   turboAuto.amostra(resumo, document.hidden);
   turboVolta.amostra(resumo, document.hidden);
   verCaminho(resumo);
+  verLonge(resumo);
+  vigiarFilaVideo(resumo);
   conferirPrevisto(resumo);
 }
 // O navegador trocou de caminho sozinho (2026-11-25: de 8 para 50 ms, duas vezes): guarda os caminhos que havia e, se o
@@ -2021,6 +2039,73 @@ function verCaminho(resumo) {
     rtc?.procurarCaminho(jogandoLa.key.split('~')[0]);
   }
   v.troca = null;
+}
+// O direto longe no jogo (2026-12-04: Ueue jogou a ~260 ms e o rodrigo, à noite, a 277 ms, os dois pelo direto; em 03/12
+// o TURN do rodrigo dava 65 ms). O direto acima de LONGE_MS por ~20 s (10 amostras): experimenta o TURN uma vez por jogo
+// e fica nele só se a ida e volta cair com folga; senão volta ao direto.
+// O vídeo normal com a fila crescendo sem parar (2026-12-04 21:00, TV Samsung/Tizen no /jogar: o turbo recusou o
+// 1080p, o vídeo normal voltou a 1080p e o buffer foi de 450 ms a 11,8 s em 1 min, decodificando a 40–90 ms, 12–23 qps).
+// 4 s com a fila acima de FILA_VIDEO_MS: decodificador lento → 720p (o PC manda o vídeo normal com menos linhas,
+// avisarModo); já em 720p ou a culpa não é dele → refaz a conexão (zera a fila), até 2 vezes por jogo.
+const FILA_VIDEO_MS = 600;
+const filaVideo = { ruim: 0, refeitas: 0, em: 0 };
+function vigiarFilaVideo(resumo) {
+  if (turboRecebe.ligado || document.hidden || !jogandoLa) return void (filaVideo.ruim = 0);
+  filaVideo.ruim = (resumo.bufferMs ?? 0) > FILA_VIDEO_MS ? filaVideo.ruim + 1 : 0;
+  if (filaVideo.ruim < 2 || performance.now() - filaVideo.em < 10_000) return;
+  filaVideo.ruim = 0;
+  filaVideo.em = performance.now();
+  const dados = { bufferMs: resumo.bufferMs, decMs: resumo.decMs, qps: resumo.naTela, altura: resumo.altura };
+  if (!so720() && (resumo.decMs ?? 0) > 14) return passarPara720('a fila do vídeo normal não baixa', dados);
+  if (filaVideo.refeitas >= 2) return;
+  if (rtc?.refazer(jogandoLa.key.split('~')[0], 'a fila do vídeo normal não baixa')) {
+    filaVideo.refeitas++;
+    diagJogo.evento('fila do vídeo normal alta: conexão refeita', dados);
+  }
+}
+const LONGE_MS = 150;
+const vigiaLonge = { rtt: [], tentou: false };
+const mediana = (v) => (v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null);
+function verLonge(resumo) {
+  const v = vigiaLonge;
+  const rtt = resumo.rttMs;
+  if (v.tentou || rtt == null || document.hidden || testeJoga.testando || !jogandoLa) return;
+  if (resumo.conexao?.relay) { v.rtt = []; return; } // já pelo TURN
+  v.rtt.push(rtt);
+  if (v.rtt.length > 10) v.rtt.shift();
+  if (v.rtt.length < 10) return;
+  const diretoMs = mediana(v.rtt);
+  if (diretoMs <= LONGE_MS) return;
+  v.tentou = true;
+  experimentarTurn(jogandoLa.key, Math.round(diretoMs)).catch(() => {});
+}
+async function experimentarTurn(key, diretoMs) {
+  const dono = key.split('~')[0];
+  if (!rtc?.usarCaminho(dono, 'turn')) return void diagJogo.evento('direto longe: sem TURN para experimentar', { diretoMs });
+  diagJogo.evento('direto longe: experimentando o TURN', { diretoMs });
+  const foi = await esperarRota(dono, true);
+  if (jogandoLa?.key !== key) return;
+  if (!foi) {
+    rtc.usarCaminho(dono, 'auto');
+    return void diagJogo.evento('direto longe: o TURN não ligou', { diretoMs });
+  }
+  // a ida e volta pelo TURN: a da conexão, já assentada, por ~6 s
+  await new Promise((ok) => setTimeout(ok, 2000));
+  const rtts = [];
+  for (let i = 0; i < 12; i++) {
+    const c = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
+    if (jogandoLa?.key !== key) return;
+    if (c?.relay && c.rttMs != null) rtts.push(c.rttMs);
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  const turnMs = mediana(rtts);
+  const fica = turnMs != null && turnMs < diretoMs * 0.75 && turnMs < diretoMs - 40;
+  diagJogo.evento(fica ? 'direto longe: o TURN é mais rápido, fica nele' : 'direto longe: o TURN não ganha, volta ao direto', { diretoMs, turnMs: turnMs != null ? Math.round(turnMs) : null });
+  if (!fica) {
+    rtc.usarCaminho(dono, 'auto');
+    await esperarRota(dono, false);
+  }
+  if (jogandoLa?.key === key) aplicarBuffer();
 }
 // ---------------------------------------------------------------- o teste da conexão antes do turbo (turbo-teste.js)
 const memoriaTeste = new MemoriaTeste();
@@ -2089,7 +2174,7 @@ async function diagnosticoFundoTalvez() {
   if (t && (t.n >= 2 || Date.now() - t.em < 60_000)) return;
   const rede = await Promise.resolve(rtc.caminhoPara(dono)).catch(() => null);
   if (!rede || fundo || testeJoga.testando || controle.jogo || st.alvo?.sh.key !== a.sh.key) return;
-  const valeu = memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem);
+  const valeu = memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem, rede);
   if (valeu) {
     ultimoDiag ||= resumoDoTeste(valeu);
     return;
@@ -2190,7 +2275,7 @@ async function testarConexao(deNovo) {
   const rede = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
   if (jogandoLa !== jl) return null;
   // uma vez por dia: o de hoje vale (mesmo com a ida e volta diferente); pulado hoje, entra sem testar
-  let r = deNovo ? null : memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem);
+  let r = deNovo ? null : memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem, rede);
   if (!r && !deNovo && memoriaTeste.pulouHoje(quem)) {
     diagJogo.evento('teste da conexão: pulado hoje, entrando sem testar');
     return null;
@@ -2385,7 +2470,10 @@ function aplicarBuffer() {
   diagJogo.evento(liso ? `buffer de ${LISO_MS} ms (imagem mais lisa)` : 'buffer mínimo', rtc?.baixaLatencia(video.srcObject, true, liso ? LISO_MS : 0));
 }
 function avisarModo() {
-  if (jogandoLa) controle.mandar(jogandoLa.key, { t: 'modo', jogo: true, rapido: !!opcoesJogo.get('rapido'), vibra: padVirtual.podeVibrar(), ds: !!touchpad.ligado });
+  // alt: o aparelho que não dá conta do 1080p (so720/so540) pede o vídeo normal menor também (rtc.linhasPedidas lá),
+  // não só o turbo (a TV Samsung de 04/12 caiu do turbo e o vídeo normal veio a 1080p)
+  const alt = so540() ? 576 : so720() ? 720 : null;
+  if (jogandoLa) controle.mandar(jogandoLa.key, { t: 'modo', jogo: true, rapido: !!opcoesJogo.get('rapido'), vibra: padVirtual.podeVibrar(), ds: !!touchpad.ligado, ...(alt ? { alt } : {}) });
 }
 addEventListener('gamepadconnected', () => avisarModo());
 addEventListener('gamepaddisconnected', () => avisarModo());
@@ -2411,6 +2499,8 @@ function jogoLa(v, key) {
   if (jogandoLa) rtc?.usarCaminho(jogandoLa.key.split('~')[0], 'auto'); // o TURN escolhido vale só para o jogo
   comando.turnEm = null;
   Object.assign(vigiaCaminho, { par: null, rtt: [], procurou: false });
+  Object.assign(vigiaLonge, { rtt: [], tentou: false });
+  Object.assign(filaVideo, { ruim: 0, refeitas: 0, em: performance.now() });
   previsto = null;
   painelTeste.fechar();
   turboRecebe.desligar();
@@ -2463,12 +2553,16 @@ function mostrarSelo(r = null) {
 <span class="${r.culpa ? 'ruim' : ''}">${esc(linhaDaCulpa(r.culpa, diagJogo.sessao?.culpas))}</span>`;
 }
 
+// "sumiu" só com 2 amostras seguidas (~4 s) sem som: nos relatórios de 04/12 ele disparava no 1º segundo de quase
+// toda sessão e voltava no seguinte (o som do turbo ainda ligando), 21 alarmes falsos num dia
 let somSumiu = false;
+let somNenhum = 0;
 function vigiarSom(r) {
   if (!r) return;
   const por = r.turbo?.som?.ativo && r.turbo.som.pps > 0 ? 'turbo' : r.somWebrtc?.pps > 0 ? 'vídeo normal' : 'nenhum';
   r.somPor = por;
-  if (!somSumiu && por === 'nenhum') {
+  somNenhum = por === 'nenhum' ? somNenhum + 1 : 0;
+  if (!somSumiu && somNenhum >= 2) {
     somSumiu = true;
     diagJogo.evento('o som do jogo sumiu (nem turbo nem vídeo normal)', { turbo: r.turbo?.som ?? null, webrtc: r.somWebrtc });
   } else if (somSumiu && por !== 'nenhum') {

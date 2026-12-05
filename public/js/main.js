@@ -5,6 +5,7 @@ import { Avatar } from './avatars.js';
 import { PERSONAGENS } from './modelo.js';
 import { marcaAparelho } from './marca-aparelho.js';
 import { origemIg } from './origem-ig.js';
+import { sairDoAppDeDentro } from './navegador-externo.js';
 import { EscolherPersonagem } from './escolher-personagem.js';
 import { CatalogoJogos } from './catalogo-jogos.js';
 import { PcJogos } from './pc-jogos.js';
@@ -80,6 +81,7 @@ import { DiagJogo } from './jogo-diag.js';
 import { linhaDaCulpa } from './culpa.js';
 import { NaTv } from './na-tv.js';
 import { isTouch, setupTouchControls, toggleFullscreen, isFullscreen, temTelaCheia } from './touch.js';
+sairDoAppDeDentro(); // aberto dentro do Instagram/Facebook: oferece o Chrome/Safari antes de tudo
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -3067,7 +3069,7 @@ controle.onTremor = ({ key, deId }, g, p, h = false) => {
   // relatório de quem compartilha: o ajudante contou que o jogo mandou tremer
   const agora = performance.now();
   tremoresLa++;
-  if (!tremoresLaDesde || agora - tremoresLaDesde > 10_000) {
+  if (!tremoresLaDesde || agora - tremoresLaDesde > 60_000) { // um resumo por minuto (era a cada 10 s)
     diagJogo.evento(tremoresLaDesde ? 'o jogo mandou tremer' : 'o jogo mandou tremer (primeira vez)', { n: tremoresLa, g, p, joga: !!jogandoAqui.get(key)?.has(deId) });
     tremoresLa = 0;
     tremoresLaDesde = agora;
@@ -3351,6 +3353,7 @@ async function compartilharPcDireto(fonte, { rotulo, auto = false }) {
   return key;
 }
 
+const gatilhosPs5 = { n: 0, desde: 0 }; // o relatório: os gatilhos do PS5 direto, resumidos (onGatilhos)
 const ps5Nativo = new Ps5Nativo({
   aoParar: () => diretas.larga('ps5'),
   aoCair: () => caiuDireta('ps5'),
@@ -3366,7 +3369,13 @@ const ps5Nativo = new Ps5Nativo({
     if (u && u.key === ps5Nativo.key) controle.onTremor?.(u, g, p, h);
   },
   onGatilhos: (e, d) => {
-    diagJogo.evento('ps5 direto: gatilhos adaptativos', { e: e[0], d: d[0] });
+    // o 1º e depois um resumo a cada 30 s: eram 3068 linhas num dia (04/12), a maior parte do relatório
+    const agora = performance.now();
+    gatilhosPs5.n++;
+    if (!gatilhosPs5.desde || agora - gatilhosPs5.desde > 30_000) {
+      diagJogo.evento('ps5 direto: gatilhos adaptativos', { e: e[0], d: d[0], n: gatilhosPs5.n });
+      Object.assign(gatilhosPs5, { n: 0, desde: agora });
+    }
     if (controle.jogo?.key === ps5Nativo.key) return void touchpad.gatilhos(e, d);
     const u = controle.ultimoPad;
     if (!u || u.key !== ps5Nativo.key || !jogandoAqui.get(u.key)?.has(u.deId)) return;
@@ -3454,14 +3463,17 @@ setInterval(() => {
 }, 2000);
 
 // quem joga: o som sumiu (nem turbo nem vídeo normal) e voltou
+// "sumiu" só com 2 amostras seguidas (~4 s): no 1º segundo o som do turbo ainda está ligando (alarme falso)
 let somLaSumiu = false;
+let somLaNenhum = 0;
 function vigiarSomQueChega(resumo) {
   if (!resumo) return;
   const turboOk = resumo.turbo?.som?.ativo && resumo.turbo.som.pps > 0;
   const webrtcOk = resumo.somWebrtc?.pps > 0;
   const por = turboOk ? 'turbo' : webrtcOk ? 'vídeo normal' : 'nenhum';
   resumo.somPor = por;
-  if (!somLaSumiu && por === 'nenhum') { somLaSumiu = true; diagJogo.evento('o som do jogo sumiu (nem turbo nem vídeo normal)', { turbo: resumo.turbo?.som ?? null, webrtc: resumo.somWebrtc }); }
+  somLaNenhum = por === 'nenhum' ? somLaNenhum + 1 : 0;
+  if (!somLaSumiu && somLaNenhum >= 2) { somLaSumiu = true; diagJogo.evento('o som do jogo sumiu (nem turbo nem vídeo normal)', { turbo: resumo.turbo?.som ?? null, webrtc: resumo.somWebrtc }); }
   else if (somLaSumiu && por !== 'nenhum') { somLaSumiu = false; diagJogo.evento(`o som do jogo voltou (${por})`); }
 }
 
@@ -4224,7 +4236,7 @@ async function testarConexao(deNovo) {
   if (jogandoLa !== jl) return null;
   const quem = acharTela(jl.key)?.user?.name || dono; // o PC do jogo pelo nome: o id muda a cada entrada
   // uma vez por dia (como no /jogar): o de hoje vale mesmo com a ida e volta diferente; pulado hoje, entra sem testar
-  let r = deNovo ? null : memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem);
+  let r = deNovo ? null : memoriaTeste.valido(quem, rede) || memoriaTeste.doDia(quem, rede);
   if (!r && !deNovo && memoriaTeste.pulouHoje(quem)) {
     diagJogo.evento('teste da conexão: pulado hoje, entrando sem testar');
     return null;
