@@ -98,6 +98,9 @@ let socket = null;
 let rtc = null;
 // Smart TV (o mesmo padrão do UA_TV do server.js, que manda a TV da página inicial para o /tv)
 const EH_TV = /smart[-_ ]?tv|android[^)]*\btv\b|tizen|web0s|webos|netcast|hbbtv|bravia|googletv|google tv|android tv|androidtv|\baft[a-z]{1,4}\b|crkey|chromecast|roku|vidaa|hisense|philipstv|nettv|tv bro|large screen|\bdtv\b|; ?tv[;)]|appletv|viera|aquos|opera tv|tvos/i.test(navigator.userAgent || '');
+// Mali, Adreno, PowerVR, Xclipse (Samsung), Immortalis, Maleoon (Huawei); e PC sem driver de vídeo (Basic Render,
+// SwiftShader, llvmpipe), onde o H.265 cai no processador
+const PLACA_SEM_HEVC = /Mali|Adreno|PowerVR|Xclipse|Immortalis|Maleoon|Basic Render|SwiftShader|llvmpipe/i;
 let fundo = null; // o teste da conexão em segundo plano (diagnosticarFundo): { quem, key, promessa, naEntrada, desde }
 const video = $('#focus-video');
 const sink = $('#media-sink');
@@ -369,6 +372,7 @@ async function conectar() {
   // Smart TV no /jogar: só H.264, como no /tv (2026-12-04, Samsung/Tizen: o vídeo normal veio em H.265, ela não
   // decodificou e levou 6 s até o PC voltar ao H.264). O mesmo padrão do UA_TV do server.js.
   rtc.semHevc = EH_TV;
+  semHevcPelaPlaca(); // placa de celular ou sem placa: também só H.264 (ver lerPlaca)
   rtc.onControle = receberDireto;
   rtc.onMicCaiu = () => {
     mic.ligado = false;
@@ -2487,6 +2491,17 @@ function lerPlaca() {
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   nomePlaca = gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
   gl.getExtension('WEBGL_lose_context')?.loseContext();
+  // Placa de celular (ou nenhuma) no vídeo normal: só H.264, como na TV. 2026-12-05, Matheus num tablet Mali-G57
+  // com o navegador em modo computador (UA "X11; Linux x86_64"): assistindo vinha H.264 e ia bem; jogando, o
+  // vídeo normal de jogo veio em H.265, o aparelho "decodificava" 60 qps e mostrava tela verde. O recuo do
+  // codecSeguroJogo só age quando nada decodifica, e não pegou. Pela placa, não pelo UA (o dele nem diz Android).
+  semHevcPelaPlaca();
+}
+// chamada quando a placa é lida e quando o rtc nasce (o que vier por último decide)
+function semHevcPelaPlaca() {
+  if (EH_TV || !rtc || rtc.semHevc || !PLACA_SEM_HEVC.test(String(nomePlaca || ''))) return;
+  rtc.semHevc = true;
+  diagJogo.evento('vídeo normal só em H.264 (placa de celular ou sem placa)', { placa: String(nomePlaca).slice(0, 80) });
 }
 setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(lerPlaca, { timeout: 5000 }) : lerPlaca()), 1500);
 const placaLida = { getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 0 }), getParameter: () => nomePlaca };
