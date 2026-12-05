@@ -9,6 +9,9 @@
 //   Horas   — o banco de horas (pedido de 2026-12-03): pôr ou tirar horas de uma conta (ela gasta escolhendo horários
 //             no /lan, quando quiser), quem tem saldo e os últimos movimentos
 //   Agenda  — as próximas 48 h e o link da página de aluguel (copiar, WhatsApp)
+//   Histórico — as reservas que já passaram (e as que vêm), por dia: quem, máquina, tipo (pago, pacote, banco de
+//             horas, liberado, marcado), como terminou (jogou, encerrado, não pagou, cancelado) e o valor da Stripe;
+//             filtro por período, máquina, tipo e conta (pedido de 2026-12-05)
 //   Caixa   — por conta, as horas liberadas (sem Stripe nem banco de horas) × o preço da hora, o que o dono já
 //             recebeu por fora (anotar, quitar, apagar) e o que pagou pela Stripe, contado uma vez
 //   Ajustes — horário, minutos do teste grátis (− e +; 0 desliga), preços da Stripe e dar outro teste a alguém
@@ -53,6 +56,9 @@ export class LanAdmin {
     this.pacFeito = null; // o último pacote gerado (o link para mandar)
     // o formulário do banco de horas: a conta e quantas horas pôr ou tirar
     this.hrs = { conta: '', n: 5 };
+    // o histórico de reservas: a resposta do 'lan-historico' e os filtros (dias vai ao servidor, o resto filtra aqui)
+    this.hi = null;
+    this.hiF = { dias: 30, maquina: '', tipo: '', busca: '' };
     this.jogos = null; // os jogos do PC da casa (para o Liberar no PC)
     this.testeTimer = 0;
     this.ocupado = false;
@@ -106,6 +112,9 @@ export class LanAdmin {
       } else if (e.target.name === 'transf-para') {
         if (this.transf) this.transf.para = e.target.value;
         for (const b of this.el.querySelectorAll('[data-acao="transf-conta"]')) b.setAttribute('aria-pressed', String(b.dataset.conta === e.target.value.trim().toLowerCase()));
+      } else if (e.target.name === 'hi-busca') {
+        this.hiF.busca = e.target.value;
+        this.renderHistoricoLista();
       } else if (e.target.name === 'hrs-conta') {
         this.hrs.conta = e.target.value;
         this.marcarContas();
@@ -290,6 +299,7 @@ export class LanAdmin {
     this.recargaSaves = setInterval(() => {
       if (this.aba === 'saves') this.carregarSaves();
       if (this.aba === 'caixa' && Date.now() - (this.caixaEm || 0) > 30_000) this.carregarCaixa();
+      if (this.aba === 'historico' && Date.now() - (this.hiEm || 0) > 60_000) this.carregarHistorico();
     }, 3000);
     setTimeout(() => this.$(`[data-aba="${this.aba}"]`)?.focus(), 30);
   }
@@ -312,6 +322,7 @@ export class LanAdmin {
     if (aba === 'pacote' && this.pac.maquina === 'pc') this.carregarJogos();
     if (aba === 'saves') this.carregarSaves();
     if (aba === 'caixa') this.carregarCaixa();
+    if (aba === 'historico') this.carregarHistorico();
   }
 
   // o servidor mandou o 'lan' ou a sala mudou (main.js): o que depende disso desenha de novo
@@ -369,7 +380,7 @@ export class LanAdmin {
   render() {
     this.renderTopo();
     this.irPara(this.aba);
-    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'jogadores', 'caixa', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
+    for (const a of ['agora', 'liberar', 'pacote', 'horas', 'agenda', 'historico', 'jogadores', 'caixa', 'saves', 'ajustes']) if (a !== this.aba) this.renderAba(a);
   }
 
   renderTopo() {
@@ -405,6 +416,7 @@ export class LanAdmin {
       this.renderContas();
       this.renderBanco();
     } else if (aba === 'agenda') s.innerHTML = this.htmlAgenda();
+    else if (aba === 'historico') s.innerHTML = this.htmlHistorico();
     else if (aba === 'jogadores') s.innerHTML = this.htmlJogadores();
     else if (aba === 'caixa') s.innerHTML = this.htmlCaixa();
     else if (aba === 'saves') s.innerHTML = this.htmlSaves();
@@ -1088,6 +1100,141 @@ export class LanAdmin {
       ${poucos ? `<small class="lanadm-nada">${poucos} conta${poucos > 1 ? 's' : ''} com menos de 30 min jogados não aparece${poucos > 1 ? 'm' : ''}.</small>` : ''}`;
   }
 
+  // ---------------------------------------------------------------- histórico de reservas (pedido de 2026-12-05)
+  // O servidor (lan.historico) manda as reservas do período já juntadas em linhas; aqui filtra por máquina, tipo e
+  // conta e desenha por dia, a mais nova em cima.
+  async carregarHistorico() {
+    const dias = this.hiF.dias;
+    this.hiEm = Date.now();
+    const r = await this.emitir('lan-historico', { dias });
+    if (dias !== this.hiF.dias) return; // trocou o período no meio
+    if (!r?.ok) {
+      this.hiErro = r?.erro || 'Não deu para ler agora.';
+      if (!this.hi && this.aba === 'historico') this.renderAba('historico');
+      return;
+    }
+    this.hiErro = null;
+    this.hi = r;
+    if (this.aba !== 'historico') return;
+    // escrevendo na busca: só a lista muda (o campo não perde o foco)
+    if (this.$('[data-aba-corpo="historico"] [name="hi-busca"]') && document.activeElement?.name === 'hi-busca') this.renderHistoricoLista();
+    else this.renderAba('historico');
+  }
+
+  acaoHistorico(a, d) {
+    if (a === 'hi-dias') {
+      this.hiF.dias = Number(d.v);
+      this.hi = null;
+      this.renderAba('historico');
+      return this.carregarHistorico();
+    }
+    if (a === 'hi-maquina') this.hiF.maquina = d.v;
+    else if (a === 'hi-tipo') this.hiF.tipo = d.v;
+    else if (a === 'hi-atualizar') return this.carregarHistorico();
+    else if (a === 'hi-conta') {
+      this.hiF.busca = d.conta;
+      const campo = this.$('[name="hi-busca"]');
+      if (campo) campo.value = d.conta;
+    }
+    for (const b of this.el.querySelectorAll('[data-acao="hi-maquina"], [data-acao="hi-tipo"]')) {
+      b.setAttribute('aria-pressed', String(b.dataset.v === (b.dataset.acao === 'hi-maquina' ? this.hiF.maquina : this.hiF.tipo)));
+    }
+    this.renderHistoricoLista();
+  }
+
+  filtroHistorico() {
+    const { maquina, tipo, busca } = this.hiF;
+    const q = busca.trim().toLowerCase();
+    const grupo = { pago: ['pago', 'pacote'], banco: ['banco'], liberado: ['liberado', 'marcado', 'ateNovo'] };
+    return (this.hi?.linhas || []).filter((l) => (!maquina || l.maquina === maquina)
+      && (!tipo || (tipo === 'falhou' ? ['naoPagou', 'cancelado', 'devolver'].includes(l.situacao) : grupo[tipo].includes(l.tipo)))
+      && (!q || l.conta.toLowerCase().includes(q)));
+  }
+
+  htmlHistorico() {
+    const f = this.hiF;
+    const seg = (acao, atual, ops) => `<div class="lanadm-seg lanadm-hi-seg" style="grid-template-columns: repeat(${ops.length}, auto)">${ops.map(([v, n]) => `<button type="button" data-acao="${acao}" data-v="${v}" aria-pressed="${String(v) === String(atual)}">${n}</button>`).join('')}</div>`;
+    return `<div class="lanadm-hi-filtros">
+        ${seg('hi-dias', f.dias, [[7, '7 dias'], [30, '30 dias'], [90, '90 dias'], [0, 'Tudo']])}
+        ${seg('hi-maquina', f.maquina, [['', 'PS5 e PC'], ['ps5', 'PS5'], ['pc', 'PC']])}
+        ${seg('hi-tipo', f.tipo, [['', 'Todos'], ['pago', 'Pagos'], ['banco', 'Banco de horas'], ['liberado', 'Liberados'], ['falhou', 'Não pagos / cancelados']])}
+        <div class="lanadm-linha lanadm-hi-busca">
+          <input name="hi-busca" placeholder="Procurar conta" autocomplete="off" spellcheck="false" value="${esc(f.busca)}">
+          <button type="button" class="ghost-btn" data-acao="hi-atualizar" title="Ler de novo">Atualizar</button>
+        </div>
+      </div>
+      <div id="lanadm-hi-lista">${this.htmlHistoricoLista()}</div>`;
+  }
+
+  renderHistoricoLista() {
+    const caixa = this.$('#lanadm-hi-lista');
+    if (!caixa) return;
+    caixa.innerHTML = this.htmlHistoricoLista();
+    hydrateIcons(caixa);
+  }
+
+  htmlHistoricoLista() {
+    if (!this.hi) return `<small class="lanadm-nada">${esc(this.hiErro || 'Carregando o histórico…')}</small>`;
+    const brl = (c) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format((c || 0) / 100);
+    const dur = (ms) => {
+      const m = Math.round(ms / 60_000);
+      return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, '0')}` : ''}`;
+    };
+    const TIPO = { pago: ['Pago', 'verde'], pacote: ['Pacote', 'roxo'], banco: ['Banco de horas', 'amarelo'], liberado: ['Liberado', 'azul'], marcado: ['Marcado', 'azul'], ateNovo: ['Até alguém novo', 'azul'] };
+    const SIT = {
+      jogou: ['Jogou', 'cinza'], agora: ['Jogando agora', 'verde'], vem: ['Vem aí', 'azul'], encerrado: ['Encerrado antes', 'amarelo'],
+      esperando: ['Esperando entrar', 'azul'], pagando: ['Pagando', 'amarelo'], naoPagou: ['Não pagou', 'vermelho'], cancelado: ['Cancelado', 'cinza'], devolver: ['Pagou tarde: devolver', 'vermelho'],
+    };
+    const lista = this.filtroHistorico();
+    // os números do que está filtrado: horas que valeram (pagas e liberadas), o que a Stripe cobrou, os não pagos
+    const valeu = (l) => ['jogou', 'agora'].includes(l.situacao) && l.fim; // o encerrado não diz até quando foi
+    const ms = (l) => Math.max(0, Math.min(l.fim, this.agoraDe()) - l.inicio);
+    const pagasMs = lista.filter((l) => valeu(l) && ['pago', 'pacote', 'banco'].includes(l.tipo)).reduce((s, l) => s + ms(l), 0);
+    const livresMs = lista.filter((l) => valeu(l) && ['liberado', 'marcado'].includes(l.tipo)).reduce((s, l) => s + ms(l), 0);
+    const stripe = lista.reduce((s, l) => s + (l.centavos || 0), 0);
+    const falhou = lista.filter((l) => l.situacao === 'naoPagou').length;
+    const stats = `<div class="lanadm-stats">
+        <div class="verde"><b>${dur(pagasMs)}</b><span>jogadas pagas</span></div>
+        <div><b>${dur(livresMs)}</b><span>jogadas liberadas</span></div>
+        <div class="roxo"><b>${this.hi.semStripe ? '—' : brl(stripe)}</b><span>pago pela Stripe</span></div>
+        <div class="${falhou ? 'amarelo' : ''}"><b>${falhou}</b><span>não pagaram</span></div>
+      </div>`;
+    if (!lista.length) return `${stats}<small class="lanadm-nada">Nenhuma reserva ${this.hiF.dias ? `nos últimos ${this.hiF.dias} dias` : ''}${this.hiF.busca || this.hiF.maquina || this.hiF.tipo ? ' com esse filtro' : ''}.</small>`;
+    const MAX = 400;
+    const agora = this.agoraDe();
+    const hoje = diaDe(agora), ontem = diaDe(agora - 86400_000), amanha = diaDe(agora + 86400_000);
+    let html = '';
+    let diaAtual = null;
+    for (const l of lista.slice(0, MAX)) {
+      const d = diaDe(l.quando || l.inicio);
+      if (d !== diaAtual) {
+        if (diaAtual) html += '</ul>';
+        diaAtual = d;
+        const nome = d === hoje ? 'Hoje' : d === ontem ? 'Ontem' : d === amanha ? 'Amanhã' : new Date(l.quando || l.inicio).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: FUSO });
+        html += `<h3 class="lanadm-dia">${nome}</h3><ul class="lanadm-agenda lanadm-hi">`;
+      }
+      const [tn, tc] = TIPO[l.tipo] || [l.tipo, 'cinza'];
+      let [sn, sc] = SIT[l.situacao] || [l.situacao, 'cinza'];
+      // no marcado e no banco de horas, o expira 0 também é o desmarcar
+      if (l.situacao === 'encerrado' && (l.tipo === 'marcado' || l.tipo === 'banco')) sn = 'Encerrado ou desmarcado';
+      const dm = (ms) => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: FUSO });
+      // o pacote não pago (vários dias) e o que foi tentado num dia para outro: o dia escolhido
+      const para = l.dias ? `pacote de ${l.horas} h, ${dm(l.inicio)} a ${dm(l.fim)}` : diaDe(l.inicio) !== d ? `para ${dm(l.inicio)}` : '';
+      const quanto = l.dias ? '' : l.fim ? dur(Math.max(0, l.fim - l.inicio)) : l.minutos ? `${dur(l.minutos * 60_000)} liberado${l.minutos >= 60 ? 's' : ''}` : 'sem fim';
+      html += `<li class="${l.situacao === 'agora' ? 'agora' : ''}${['naoPagou', 'cancelado'].includes(l.situacao) ? ' apagada' : ''}">
+        <span class="lanadm-hora">${hora(l.inicio)}<small>${l.fim ? hora(l.fim) : '—'}</small></span>
+        <span class="lanadm-tag ${l.maquina}">${MAQ[l.maquina] || l.maquina}</span>
+        <span class="lanadm-nome"><button type="button" class="lanadm-hi-conta" data-acao="hi-conta" data-conta="${esc(l.conta)}" title="Ver só ${esc(l.conta)}">${esc(l.conta)}</button><small>${[para, quanto, l.jogoNome ? esc(l.jogoNome) : ''].filter(Boolean).join(' · ')}</small></span>
+        ${l.centavos ? `<b class="lanadm-hi-valor">${brl(l.centavos)}</b>` : ''}
+        <span class="lanadm-pill ${tc}">${tn}</span>
+        <span class="lanadm-pill ${sc}">${sn}</span>
+      </li>`;
+    }
+    if (diaAtual) html += '</ul>';
+    if (lista.length > MAX) html += `<small class="lanadm-nada">Mostrando as ${MAX} mais novas de ${lista.length}. Use o filtro ou procure a conta.</small>`;
+    return stats + html;
+  }
+
   // ---------------------------------------------------------------- caixa: quanto cada um deve pelas horas liberadas
   // Pedido de 2026-12-04: "a cada hora jogada completa por um jogador contasse um total (rodrigo 13111 tem 5 horas,
   // então 50 reais) e vai somando. Tem o pessoal que paga por fora, que eu vou liberando, e o pessoal da Stripe, que
@@ -1557,6 +1704,7 @@ export class LanAdmin {
     }
     if (a === 'transf-ok') return this.transferir(d);
     if (a.startsWith('cx-')) return this.acaoCaixa(a, d);
+    if (a.startsWith('hi-')) return this.acaoHistorico(a, d);
     if (a === 'jog-per') {
       this.perJog = d.per;
       return this.renderAba('jogadores');

@@ -5394,6 +5394,20 @@ p.lanadm-dica { margin: 0; }
 .lanadm-jog-pct.amarelo { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
 .lanadm-jog-pct.vermelho { background: rgba(242, 85, 90, 0.15); color: #ff8a8e; }
 .lanadm-cx-topo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* histórico de reservas: filtros em faixas, a linha que não valeu fica apagada, a conta é um botão que filtra */
+.lanadm-pill.vermelho { --c: 255, 138, 142; }
+.lanadm-hi-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.lanadm-hi-seg { display: inline-grid; gap: 6px; }
+.lanadm-hi-seg button { height: 36px; padding: 0 12px; font-size: 13.5px; }
+.lanadm-hi-busca { flex: 1 1 240px; }
+.lanadm-hi-busca input { flex: 1; min-width: 0; }
+.lanadm-hi li.apagada { opacity: 0.55; }
+.lanadm-hi .lanadm-nome { flex: 1; min-width: 120px; }
+.lanadm-hi-conta { all: unset; cursor: pointer; font-weight: 700; }
+.lanadm-hi-conta:hover { text-decoration: underline; }
+.lanadm-hi-valor { font-variant-numeric: tabular-nums; color: #c4b5fd; }
+#lanadm-hi-lista { display: grid; gap: 12px; }
+@media (max-width: 640px) { .lanadm-hi-seg { display: flex; flex-wrap: wrap; } }
 .lanadm-cx-preco { align-items: center; margin-left: auto; }
 .lanadm-cx-preco span { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .lanadm-cx-preco input { width: 90px; flex: none; }

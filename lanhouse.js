@@ -1393,6 +1393,84 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
   }
   const esquecerCaixa = () => { caixaCache = null; };
 
+  // ---------------------------------------------------------- histórico de reservas (pedido de 2026-12-05)
+  // Todas as reservas da sala desde "dias" atrás (0 = desde sempre), lidas do banco: horas seguidas da mesma conta,
+  // máquina, tipo e situação viram uma linha. Tipo: pago (Stripe), pacote, banco de horas, liberado, marcado, até
+  // alguém novo. Situação: jogou, agora, vem, encerrado (o dono encerrou), esperando entrar, pagando, não pagou,
+  // cancelado, devolver (pagou tarde demais). O que a Stripe cobrou vai na 1ª linha de cada checkout.
+  async function historico(sala, dias = 30, agora = Date.now()) {
+    const desde = dias ? agora - dias * 86400_000 : 0;
+    const todas = (await banco.lerReservas(desde)).filter((r) => r.sala === sala);
+    // o valor de cada checkout (guardado depois da 1ª vez; sem a chave da Stripe fica null)
+    const sessoes = [...new Set(todas.map((r) => r.sessao).filter((s) => String(s || '').startsWith('cs_')))];
+    const valores = new Map();
+    for (let i = 0; i < sessoes.length; i += 5) {
+      const parte = sessoes.slice(i, i + 5);
+      const v = await Promise.all(parte.map((s) => centavosDe(s).catch(() => null)));
+      parte.forEach((s, j) => valores.set(s, v[j]));
+    }
+    const itens = [];
+    for (const r of todas) {
+      const sessao = String(r.sessao || '');
+      const stripe = sessao.startsWith('cs_') || !r.sessao;
+      // o liberado com tempo guarda a duração no "expira" e, quando a pessoa entra, vira as horas 'cortesia' pagas:
+      // o envelope já usado não aparece (as horas dele aparecem)
+      const envelope = r.sessao === 'cortesia' && r.expira > 0 && r.expira < 1e12 && r.status !== 'paga';
+      if (envelope && r.status === 'usada') continue;
+      const tipo = r.sessao === ATE_NOVO ? 'ateNovo' : r.sessao === MARCADA ? 'marcado' : r.sessao === BANCO ? 'banco'
+        : r.sessao === 'cortesia' ? 'liberado' : r.pacote ? 'pacote' : 'pago';
+      const v = stripe ? valores.get(sessao) : null;
+      const fimHora = r.fimCedo || r.inicio + HORA;
+      let situacao;
+      if (envelope) situacao = r.status === 'aguardando' ? 'esperando' : 'cancelado';
+      else if (r.sessao === ATE_NOVO) situacao = { aguardando: 'esperando', aberta: 'agora', usada: 'jogou' }[r.status] || 'cancelado';
+      else if (r.status === 'devolver') situacao = 'devolver';
+      else if (r.status === 'pendente') situacao = r.expira > agora ? 'pagando' : 'naoPagou';
+      else if (r.status === 'aguardando') situacao = 'esperando';
+      else if (r.status === 'cancelada') {
+        // da Stripe: vale o que ela diz; sem resposta, o fim cedo e o encerrado pelo dono (expira 0) foram pagos
+        // expira 0: encerrado (o dono ou a fila) ou, no marcado e no banco de horas, desmarcado
+        const pago = stripe ? (v ? v.pago : !!(r.fimCedo || r.expira === 0)) : !!(r.fimCedo || r.expira === 0);
+        if (!pago) situacao = stripe ? 'naoPagou' : 'cancelado';
+        else if (r.expira === 0) situacao = 'encerrado';
+        else situacao = 'jogou';
+      } else situacao = r.inicio > agora ? 'vem' : fimHora > agora ? 'agora' : 'jogou'; // paga, usada, aberta
+      // o liberado no meio da hora e o "jogar agora" começam quando foram criados (a reserva guarda a hora cheia)
+      const inicio = r.sessao === ATE_NOVO || envelope ? r.inicio : Math.max(r.inicio, (r.sessao === 'cortesia' || (stripe && r.fimCedo)) ? Math.min(r.criada || 0, fimHora) : 0);
+      const fim = r.sessao === ATE_NOVO || envelope ? null : fimHora;
+      itens.push({ maquina: maquinaDe(r.maquina), conta: r.conta, tipo, situacao, inicio, fim, sessao: stripe ? sessao : '', pacote: r.pacote || '', jogoNome: r.jogoNome || null, criada: r.criada || null, minutos: envelope ? Math.round(r.expira / 60_000) : null });
+    }
+    itens.sort((a, b) => a.maquina.localeCompare(b.maquina) || a.conta.localeCompare(b.conta) || a.inicio - b.inicio);
+    const linhas = [];
+    for (const h of itens) {
+      const u = linhas.at(-1);
+      const igual = u && u.maquina === h.maquina && u.conta === h.conta && u.tipo === h.tipo && u.situacao === h.situacao && u.sessao === h.sessao;
+      // o pacote que não foi pago (dezenas de horas em dias seguidos) fica numa linha só
+      const pacoteSolto = igual && h.pacote && u.pacote === h.pacote && ['naoPagou', 'pagando', 'cancelado'].includes(h.situacao);
+      if (igual && u.fim && h.fim && (u.fim === h.inicio || pacoteSolto)) {
+        u.fim = h.fim;
+        u.horas++;
+        if (pacoteSolto) u.dias = true;
+      } else linhas.push({ ...h, horas: 1 });
+    }
+    // o que não foi pago entra na hora em que a pessoa tentou (a hora escolhida pode ser bem depois)
+    const quando = (l) => (['naoPagou', 'pagando'].includes(l.situacao) && l.criada ? Math.min(l.criada, l.inicio) : l.inicio);
+    for (const l of linhas) l.quando = quando(l);
+    linhas.sort((a, b) => b.quando - a.quando);
+    // o valor do checkout na linha mais antiga dele (um pacote vira várias linhas)
+    const vistas = new Set();
+    for (const l of [...linhas].reverse()) {
+      const v = l.sessao && valores.get(l.sessao);
+      if (v?.pago && !vistas.has(l.sessao)) {
+        l.centavos = v.centavos;
+        vistas.add(l.sessao);
+      }
+      delete l.sessao;
+      delete l.pacote;
+    }
+    return { linhas, dias, semStripe: !CHAVE };
+  }
+
   // O funil para o dono: aparelhos distintos em cada etapa hoje e nos últimos 7 dias ({ etapas, hoje: {etapa: n},
   // semana: {etapa: n} }). Lido do banco no máximo a cada minuto (o painel é montado a cada mudança da sala).
   let funilCache = null;
@@ -1711,5 +1789,5 @@ module.exports = function criarLanhouse({ banco, hashSenha, confereSenha, podeTe
     return paradas.map((r) => maquinaDe(r.maquina));
   }
 
-  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, transferir, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, pagosPorConta, esquecerCaixa, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
+  return { iniciar, rotas, conferirPendentes, contaDoToken, contaValida, jogadorAgora, liberar, comecarLiberadas, encerrar, chegouNovo, teste, comecarTeste, painel, cancelarEsperando, jaPagou, marcar, desmarcar, transferir, pacote, cancelarPacote, novoTeste, darHoras, saldoHoras, comprouCombo, pagosPorConta, esquecerCaixa, historico, TESTE_MS, MAQUINAS: Object.keys(MAQUINAS) };
 };

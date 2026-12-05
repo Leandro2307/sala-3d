@@ -2530,6 +2530,20 @@ function attachSockets(io) {
         r({ ok: false, erro: 'Não deu agora. Tente de novo.' });
       }
     });
+    // o histórico de reservas (lan.historico): dias = 7, 30, 90 ou 0 (tudo)
+    socket.on('lan-historico', async (msg, ack) => {
+      const r = resposta(ack);
+      if (!room || !dono) return r({ ok: false, erro: 'Só o dono da sala vê isso.' });
+      const d = Number(obj(msg).dias);
+      const dias = [0, 7, 30, 90].includes(d) ? d : 30;
+      try {
+        const h = await lan.historico(room.id, dias);
+        r({ ok: true, ...h });
+      } catch (err) {
+        console.warn('[lan] histórico', err.code || err.message);
+        r({ ok: false, erro: 'Não deu para ler o histórico agora.' });
+      }
+    });
     // os saves do combo do GTA 6 (saves-lan.js): o painel, mudar uma coisa, e mandar salvar/carregar já
     socket.on('lan-saves', (_msg, ack) => {
       const r = resposta(ack);
