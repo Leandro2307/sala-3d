@@ -1069,6 +1069,8 @@ const CHAVE_MEMORIA = 'sala3d-teste-conexao';
 const CHAVE_PARCIAL = 'sala3d-teste-parcial';
 const CHAVE_PULO = 'sala3d-teste-pulado';
 const dia = (t) => new Date(t).toDateString();
+const TETO_BAIXO_KBPS = 1500;
+const TETO_BAIXO_VALE_MS = 2 * 3600_000;
 // só o que o jogo usa: os degraus e os caminhos ficam no relatório
 const ENXUTO = ['tratar', 'tetoKbps', 'livre', 'codec', 'modo', 'rota', 'trocarRota', 'confirmou', 'rttMs', 'nota', 'previsto', 'direto', 'jaTurn'];
 
@@ -1094,6 +1096,12 @@ export class MemoriaTeste {
   doDia(dono, rede = null) {
     const v = this.m.get(dono);
     if (!v || dia(v.em) !== dia(this.agora()) || this.outraRede(v)) return null;
+    // Teto baixo vale só TETO_BAIXO_VALE_MS (2026-12-05: Henrique, João Paulo e o matheus entraram horas depois com o
+    // teto de 800 kbps de um teste feito num momento ruim; o matheus, às 22:42, jogou 84 min em 1080p sem perda).
+    if (v.r?.tetoKbps != null && v.r.tetoKbps <= TETO_BAIXO_KBPS && this.agora() - v.em > TETO_BAIXO_VALE_MS) {
+      this.porque = `o teto de ${v.r.tetoKbps} kbps é de há mais de ${Math.round(TETO_BAIXO_VALE_MS / 3600_000)} h`;
+      return null;
+    }
     if (rede?.rttMs != null && v.rttMs != null && !rede.relay && rede.rttMs > RTT_DIRETO_BOM && rede.rttMs > Math.max(v.rttMs * 2, v.rttMs + 60)) {
       this.porque = `a ida e volta piorou de ${v.rttMs} para ${Math.round(rede.rttMs)} ms`;
       return null;

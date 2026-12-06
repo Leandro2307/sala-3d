@@ -4183,6 +4183,8 @@ let codecsDoTeste = null;
 const COMANDO_PRESO_MS = 1500;
 const COMANDO_AMOSTRAS = 2; // amostras de 2 s
 const comando = { fora: [], pc: null, viu: false, seguidas: 0, turnEm: null };
+// os quadros por segundo da última amostra e quando: o vigia do comando sabe se a imagem também parou
+const ultimoQps = { valor: null, em: 0 };
 async function vigiarComando(key, dono) {
   if (!comando.viu) return;
   const espera = comando.fora.length ? performance.now() - comando.fora[0] : 0;
@@ -4192,7 +4194,17 @@ async function vigiarComando(key, dono) {
     comando.seguidas = 0;
     return;
   }
-  if (++comando.seguidas < COMANDO_AMOSTRAS || comando.turnEm === key) return;
+  if (++comando.seguidas < COMANDO_AMOSTRAS) return;
+  // nem a imagem chega: é a conexão que parou, não o comando (como no /jogar, jogar.js vigiarComando, 2026-12-06)
+  if (!document.hidden && ultimoQps.valor != null && ultimoQps.valor < 1 && performance.now() - ultimoQps.em < 3000) {
+    comando.seguidas = 0;
+    const c = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
+    if (jogandoLa?.key !== key || !rtc?.reviver(dono)) return;
+    comando.fora.length = 0;
+    diagJogo.evento('a conexão parou (nem imagem nem comando): reiniciando o caminho', { esperaMs: Math.round(espera), caminho: c ? `${c.local} → ${c.remoto}` : null, familia: c?.familia ?? null, relay: !!c?.relay });
+    return;
+  }
+  if (comando.turnEm === key) return;
   const c = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
   if (!c || c.relay || jogandoLa?.key !== key) return; // já pelo TURN (ou sem conexão): não é o caminho direto
   comando.turnEm = key;
@@ -4638,6 +4650,8 @@ async function amostrarJogo() {
       const cru = trilha ? await rtc.diagRecebe(trilha, som) : null;
       const resumo = trilha && diagJogo.amostraRecebe(cru, sala, extra);
       presetPelaRede(cru?.rede);
+      const qpsAgora = resumo?.fpsFinal ?? resumo?.turbo?.qps ?? resumo?.naTela;
+      if (qpsAgora != null) Object.assign(ultimoQps, { valor: qpsAgora, em: performance.now() });
       amostraDoAuto(resumo);
       vigiarSomQueChega(resumo);
       mostrarSelo(resumo);

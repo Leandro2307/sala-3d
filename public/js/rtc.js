@@ -606,6 +606,19 @@ export class RTC {
     return true;
   }
 
+  // A conexão parou inteira (nem imagem nem resposta ao ping do controle) com o ICE ainda "connected": reinicia o ICE
+  // já, sem esperar o "disconnected" (~6 s) nem o intervalo de 8 s entre reinícios. 2026-12-05, anjocastiel22: o par
+  // direto por IPv6 morreu 3 vezes em 11 min e cada queda custava ~20 s; o reinício acha outro par (o IPv4) se houver.
+  reviver(id) {
+    const peer = this.peers.get(id);
+    if (!peer || peer.pc.connectionState === 'closed' || !this.temOqueNegociar(peer)) return false;
+    if (performance.now() - (peer.revividaEm || -Infinity) < 15000) return false;
+    peer.revividaEm = performance.now();
+    peer.reinicioIce = -Infinity;
+    this.restartIce(peer);
+    return true;
+  }
+
   // Procura de novo o melhor caminho (a conexão trocou sozinha para um bem mais lento)
   procurarCaminho(id) {
     const peer = this.peers.get(id);

@@ -2798,7 +2798,20 @@ export class TurboRecebe {
     // devolvem o som ao WebRTC. Uma falha curta (o tocador enchendo de novo) não troca: no teste com
     // Wi-Fi ruim, trocar a cada falha alternava os dois sons, com atrasos diferentes.
     const chegando = !escondida && !!v && som.ctx.state === 'running' && !!som.no && performance.now() - som.chegouEm < SOM_PARADO_MS;
-    const ativo = chegando && (som.ativo || !!som.estado?.tocando);
+    // Trocando sem parar (2026-12-05, PC sem aceleração de vídeo do Matheus_yuri: 74 trocas turbo↔WebRTC numa sessão,
+    // a página parando a cada pouco): 3 quedas do som do turbo em 60 s seguram o WebRTC por 60 s.
+    const agora = performance.now();
+    const segura = agora < (som.seguraAte || 0);
+    const ativo = chegando && !segura && (som.ativo || !!som.estado?.tocando);
+    if (som.ativo && !ativo && !segura) {
+      som.quedas = (som.quedas || []).filter((t) => agora - t < 60_000);
+      som.quedas.push(agora);
+      if (som.quedas.length >= 3) {
+        som.seguraAte = agora + 60_000;
+        som.quedas = [];
+        this.onEvento?.('modo turbo: o som do turbo caiu 3 vezes em 1 min — fica no WebRTC por 1 min');
+      }
+    }
     const trilha = (v || s.video).srcObject?.getAudioTracks?.()[0] || null;
     // a conexão trocou a trilha: a antiga volta como estava
     if (som.calada && som.calada !== trilha) { som.calada.enabled = true; som.calada = null; }

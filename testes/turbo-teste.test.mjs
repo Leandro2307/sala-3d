@@ -466,6 +466,19 @@ test('MemoriaTeste: o de hoje não vale com a ida e volta bem pior (rodrigo, 04/
   assert.match(m.porque, /piorou de 49 para 277/);
 });
 
+test('MemoriaTeste: o teto baixo do de hoje vale só 2 h (Henrique, João Paulo, matheus em 05/12 com 800 kbps)', () => {
+  let agora = new Date(2026, 11, 5, 12).getTime();
+  const m = new MemoriaTeste(() => agora, null);
+  m.guardar('lokao', { modo: 17, tetoKbps: 800 }, { rttMs: 40 });
+  m.guardar('bom', { modo: 17, tetoKbps: 12000 }, { rttMs: 40 });
+  agora += 90 * 60_000;
+  assert.equal(m.doDia('lokao', { rttMs: 40 })?.tetoKbps, 800); // 1,5 h: ainda vale
+  agora += 60 * 60_000;
+  assert.equal(m.doDia('lokao', { rttMs: 40 }), null);
+  assert.match(m.porque, /800 kbps/);
+  assert.equal(m.doDia('bom', { rttMs: 40 })?.tetoKbps, 12000); // o teto bom vale o dia todo
+});
+
 // ------------------------------------------------------------ a rede que cai no meio do teste
 // 2026-11-30 10:32, ArTucunaré (celular): 3, 6 e 9 Mbps limpos a 39 ms; 12 e 10,5 com fila; a confirmação a 8,55
 // oscilou e, dali em diante, a rede dele perdeu 41–60% por ~20 s. O teste desceu até 4,8, mediu o TURN na mesma hora

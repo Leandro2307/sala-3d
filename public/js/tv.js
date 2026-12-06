@@ -625,6 +625,8 @@ function ligarJogo({ voltas = null } = {}) {
   decSeguidas = 0;
   paradaSeguidas = 0;
   paradaRefeitas = 0;
+  semImagemSeguidas = 0;
+  semImagemRefeitas = 0;
   la = null;
   sonda.ligada = true;
   if (altura) evento('esta TV já não deu conta de mais linhas: começa na altura que aguentou', { linhas: altura });
@@ -983,6 +985,7 @@ setInterval(async () => {
   let parou = false;
   if (semTurbo) {
     parou = vigiarParada(v, jogados);
+    if (vigiarSemImagem(v)) parou = true;
     vigiarDecodificacao(v);
     vigiarFila(v);
   }
@@ -1041,6 +1044,32 @@ function vigiarParada(v, jogados) {
     evento('a TV parou de mostrar a imagem: conexão refeita', { descartados: jogados });
   }
   return true;
+}
+// A TV recebe e não monta quadro nenhum (2026-12-05 22:01 e 22:03, Samsung Tizen 9 / SamsungBrowser 8: 1,5–2,5 Mbps
+// chegando, 0 quadros, ~265 pedidos de quadro-chave, tela preta por 1,5 min, duas vezes; a 3ª entrada, já em 576p,
+// mostrou imagem). O vigiarParada não pegava: ele espera quadros jogados fora, e aqui nem quadro havia. 6 s assim:
+// menos linhas (fica lembrado) e a conexão refeita, até 2 vezes por jogo.
+let semImagemSeguidas = 0;
+let semImagemRefeitas = 0;
+function vigiarSemImagem(v) {
+  const a = st.alvo;
+  const nada = !!v && (v.kbps ?? 0) > 300 && !(v.qps > 0) && !(v.chegaram > 0) && document.visibilityState === 'visible'
+    && performance.now() - (st.jogo?.desde ?? 0) > 4000;
+  semImagemSeguidas = nada ? semImagemSeguidas + 1 : 0;
+  if (semImagemSeguidas < 3 || !a || semImagemRefeitas >= 2) return nada;
+  semImagemSeguidas = 0;
+  const nova = ALTURAS_TV.find((h) => !altura || h < altura);
+  if (nova) {
+    altura = nova;
+    alturaEm = performance.now();
+    lembrarAltura(altura);
+    nivelAssistir = altura > 432 ? 'medio' : 'baixo';
+    mandarModo();
+  }
+  if (rtc.refazer(a.u.id, 'a TV recebe e não mostra imagem')) semImagemRefeitas++;
+  evento('a TV recebe e não mostra imagem: menos linhas e conexão refeita', { linhas: altura, kbps: v.kbps, pli: v.pli, codec: v.codec });
+  aviso(altura ? `A imagem não abriu nesta TV: tentando em ${altura}p` : 'A imagem não abriu nesta TV: tentando de novo', 'info', 6000);
+  return nada;
 }
 // A TV não dá conta de decodificar (demora, e o sintoma: fila, quadros jogados fora ou poucos na tela): pede menos
 // linhas. 6 s seguidos, com 8 s de acerto depois de cada troca. Só desce; o botão colorido recomeça.

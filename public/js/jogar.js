@@ -1656,6 +1656,8 @@ const COMANDO_PRESO_MS = 1500;
 const COMANDO_AMOSTRAS = 2; // amostras de 2 s
 // viu: já voltou algum ping nesta conexão (um PC que não responde não é comando preso)
 const comando = { fora: [], pc: null, viu: false, seguidas: 0, turnEm: null };
+// os quadros por segundo da última amostra (amostraDoAuto) e quando: o vigia do comando sabe se a imagem também parou
+const ultimoQps = { valor: null, em: 0 };
 async function vigiarComando(key, dono) {
   if (!comando.viu) return;
   const agora = performance.now();
@@ -1666,7 +1668,19 @@ async function vigiarComando(key, dono) {
     comando.seguidas = 0;
     return;
   }
-  if (++comando.seguidas < COMANDO_AMOSTRAS || comando.turnEm === key) return;
+  if (++comando.seguidas < COMANDO_AMOSTRAS) return;
+  // Nem a imagem chega (2026-12-05, anjocastiel22: o par direto por IPv6 morreu, os dois lados pararam de receber e o
+  // vigia passava para o TURN, que não ligava: foi:false 3 vezes). Não é comando preso, é a conexão que parou:
+  // reinicia o ICE já (rtc.reviver), sem gastar a passagem ao TURN.
+  if (!document.hidden && ultimoQps.valor != null && ultimoQps.valor < 1 && performance.now() - ultimoQps.em < 3000) {
+    comando.seguidas = 0;
+    const c = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
+    if (jogandoLa?.key !== key || !rtc?.reviver(dono)) return;
+    comando.fora.length = 0;
+    diagJogo.evento('a conexão parou (nem imagem nem comando): reiniciando o caminho', { esperaMs: Math.round(espera), caminho: c ? `${c.local} → ${c.remoto}` : null, familia: c?.familia ?? null, relay: !!c?.relay });
+    return;
+  }
+  if (comando.turnEm === key) return;
   const c = await Promise.resolve(rtc?.caminhoPara(dono)).catch(() => null);
   if (!c || c.relay || jogandoLa?.key !== key) return; // já pelo TURN (ou sem conexão): não é o caminho direto
   comando.turnEm = key;
@@ -1839,9 +1853,9 @@ try {
 } catch { /* sem armazenamento */ }
 // celular Android de pouca memória ou com a placa de vídeo dos fracos (o mesmo nome que o relatório traz)
 function fracoDeCara() {
-  if (!isTouch || /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)) return null;
+  if (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || EH_TV) return null;
   const mem = navigator.deviceMemory;
-  if (mem > 0 && mem <= 4) return { porque: `celular de ${mem} GB`, memoriaGb: mem };
+  if (isTouch && mem > 0 && mem <= 4) return { porque: `celular de ${mem} GB`, memoriaGb: mem };
   let gpu = '';
   try {
     const gl = document.createElement('canvas').getContext('webgl');
@@ -1849,7 +1863,9 @@ function fracoDeCara() {
     gpu = String((ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER)) || '');
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch { /* sem WebGL */ }
-  if (/Mali-G(5\d|7[1-7])\b|Adreno\D*(5\d\d|6[01]\d)\b|PowerVR/i.test(gpu)) return { porque: `placa de vídeo ${gpu}`, gpu };
+  // PC (ou celular) com o navegador sem a placa: tudo decodifica no processador, o 1080p só piora (ver avisarSemPlaca)
+  if (/Basic Render|SwiftShader|llvmpipe/i.test(gpu)) return { porque: 'navegador sem aceleração de vídeo', gpu };
+  if (isTouch && /Mali-G(5\d|7[1-7])\b|Adreno\D*(5\d\d|6[01]\d)\b|PowerVR/i.test(gpu)) return { porque: `placa de vídeo ${gpu}`, gpu };
   return null;
 }
 const deCara = aparelho.ate > Date.now() ? null : fracoDeCara();
@@ -1880,7 +1896,7 @@ let deCaraAvisado = false;
 function avisarDeCara() {
   if (deCaraAvisado || !deCara || so540()) return;
   deCaraAvisado = true;
-  diagJogo.evento('aparelho: celular fraco — começa em 720p Turbo rápido', deCara);
+  diagJogo.evento(isTouch ? 'aparelho: celular fraco — começa em 720p Turbo rápido' : 'aparelho: sem aceleração de vídeo — começa em 720p Turbo rápido', deCara);
 }
 function passarPara540(porque, dados = {}) {
   aparelho.ate540 = Date.now() + FRACO_DIAS * 86_400_000;
@@ -1996,6 +2012,8 @@ const turboVolta = new TurboVolta({
 // a cada amostra (2 s): a ida e volta de agora e o automático
 function amostraDoAuto(resumo) {
   if (!jogandoLa || !resumo) return;
+  const qps = resumo.fpsFinal ?? resumo.turbo?.qps ?? resumo.naTela;
+  if (qps != null) Object.assign(ultimoQps, { valor: qps, em: performance.now() });
   if (resumo.rttMs != null) {
     const dono = jogandoLa.key.split('~')[0];
     rttDoDono = { dono, ms: resumo.rttMs };
@@ -2067,7 +2085,9 @@ function vigiarFilaVideo(resumo) {
     diagJogo.evento('fila do vídeo normal alta: conexão refeita', dados);
   }
 }
-const LONGE_MS = 150;
+// 120 desde 2026-12-06: o João vitor jogou 24 min pelo direto a ~135 ms (abaixo dos 150 de antes, sem experimentar);
+// pelo TURN o João Paulo foi de 159 a 44 ms. O TURN só fica se ganhar com folga (experimentarTurn).
+const LONGE_MS = 120;
 const vigiaLonge = { rtt: [], tentou: false };
 const mediana = (v) => (v.length ? [...v].sort((a, b) => a - b)[v.length >> 1] : null);
 function verLonge(resumo) {
@@ -2497,6 +2517,24 @@ function lerPlaca() {
   // codecSeguroJogo só age quando nada decodifica, e não pegou. Pela placa, não pelo UA (o dele nem diz Android).
   semHevcPelaPlaca();
   medirH265();
+  avisarSemPlaca();
+}
+// O navegador sem a placa de vídeo (2026-12-05, Matheus_yuri: Chrome com o "Microsoft Basic Render Driver" no mesmo
+// PC que, noutro navegador, tem uma RX 6600M): jogou a ~7 qps com 490–650 ms de atraso, o turbo recusado em todas as
+// acelerações. Nada daqui conserta: só a pessoa ligando a aceleração (ou usando outro navegador). Avisa e repete ao
+// entrar no jogo.
+const SEM_PLACA = /Basic Render|SwiftShader|llvmpipe/i;
+let semPlacaAvisadoEm = 0;
+function avisarSemPlaca() {
+  if (EH_TV || !SEM_PLACA.test(String(nomePlaca || ''))) return;
+  if (jogandoLa) diagJogo.evento('aparelho: navegador sem aceleração de vídeo (aviso mostrado)', { placa: String(nomePlaca).slice(0, 80) });
+  if (Date.now() - semPlacaAvisadoEm < 120_000) return;
+  semPlacaAvisadoEm = Date.now();
+  const chrome = /Chrome|Edg\//.test(navigator.userAgent);
+  toast(chrome
+    ? 'Seu navegador está sem aceleração de vídeo: a imagem vai travar. Abra as Configurações → Sistema, ligue "Usar aceleração de hardware" e reinicie o navegador (ou atualize o driver da placa de vídeo).'
+    : 'Seu navegador está sem aceleração de vídeo: a imagem vai travar. Ligue a aceleração de hardware nas configurações ou use o Chrome.',
+  'warn', 25_000);
 }
 // chamada quando a placa é lida e quando o rtc nasce (o que vier por último decide)
 function semHevcPelaPlaca() {
@@ -2546,6 +2584,7 @@ function jogoLa(v, key) {
   aplicarBuffer();
   mostrarSelo();
   avisarModo();
+  avisarSemPlaca();
   const testar = testarNaEntrada && performance.now() - testarNaEntrada < TESTAR_NA_ENTRADA_MS;
   testarNaEntrada = 0;
   if (op('turbo')) entrarNoTurbo(testar);
