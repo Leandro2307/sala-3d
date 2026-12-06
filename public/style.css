@@ -5199,6 +5199,7 @@ body.touch :is(.hk-lista, #help-extra, #help-mais-btn) { display: none !importan
 .lanadm-lt-marcas span { position: absolute; transform: translateX(-50%); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .lanadm-lt-marcas span:first-child { transform: none; }
 .lanadm-lt-marcas span.fim { transform: translateX(-100%); }
+.lanadm-lt-zoom { font-weight: 400; font-size: 12px; color: var(--muted); }
 .lanadm-lt-legenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
 .lanadm-lt-legenda span { --c: 110, 231, 200; display: inline-flex; align-items: center; gap: 6px; }
 .lanadm-lt-legenda span::before { content: ''; width: 10px; height: 10px; border-radius: 3px; background: rgba(var(--c), 0.5); border: 1px solid rgb(var(--c)); }

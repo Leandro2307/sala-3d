@@ -493,13 +493,21 @@ export class LanAdmin {
 
   // A linha do tempo das próximas `horas` horas: uma faixa por máquina com os horários da agenda (pago, liberado,
   // pacote, banco de horas), as horas marcadas embaixo e um risco no "agora".
-  htmlLinhaTempo(horas) {
+  htmlLinhaTempo(horasMax) {
     const agora = this.agoraDe();
     const H = 3600_000;
     const ini = Math.floor(agora / H) * H; // a hora cheia de agora (Brasília é hora inteira de UTC)
+    // Zoom (pedido de 2026-12-05): se os horários marcados acabam todos nas próximas horas, a régua encolhe até
+    // o último deles (+1 h, no mínimo 6 h) para os blocos aparecerem largos e com nome; com horário mais para
+    // frente (passa de 1/4 da janela) ou sem nenhum, mostra a janela inteira.
+    const naJanela = (this.painel?.agenda || []).filter((a) => a.fim > ini && a.inicio < ini + horasMax * H);
+    const ultimo = naJanela.reduce((mx, a) => Math.max(mx, a.fim), 0);
+    const ateUltimo = Math.ceil((ultimo - ini) / H) + 1;
+    const zoom = naJanela.length > 0 && ateUltimo <= horasMax / 4;
+    const horas = zoom ? Math.max(6, ateUltimo) : horasMax;
     const fim = ini + horas * H;
     const pct = (ms) => ((Math.min(fim, Math.max(ini, ms)) - ini) / (fim - ini)) * 100;
-    const passo = horas > 24 ? 4 : 2;
+    const passo = horas > 24 ? 4 : horas > 12 ? 2 : 1;
     const marcas = Array.from({ length: horas / passo + 1 }, (_, i) => ini + i * passo * H)
       .map((ms, i, l) => `<span style="left:${pct(ms)}%"${i === l.length - 1 ? ' class="fim"' : ''}>${hora(ms).slice(0, 2)}h</span>`).join('');
     const cor = (a) => (a.pacote ? 'roxo' : a.banco ? 'amarelo' : a.liberado ? 'azul' : 'verde');
@@ -513,7 +521,7 @@ export class LanAdmin {
       return `<div class="lanadm-lt-faixa"><span class="lanadm-tag ${m}">${MAQ[m]}</span><div class="lanadm-lt-trilho">${blocos}<b class="lanadm-lt-agora" style="left:${pct(agora)}%"></b></div></div>`;
     }).join('');
     return `<div class="lanadm-bloco lanadm-cheio">
-      <h3>${icon('calendario', 16)} Próximas ${horas} h</h3>
+      <h3>${icon('calendario', 16)} Próximas ${horas} h${zoom ? ` <small class="lanadm-lt-zoom">· aproximado, nada marcado até ${horasMax} h</small>` : ''}</h3>
       <div class="lanadm-lt">${faixas}<div class="lanadm-lt-faixa"><span></span><div class="lanadm-lt-marcas">${marcas}</div></div></div>
       <div class="lanadm-lt-legenda"><span class="verde">Pago</span><span class="azul">Liberado</span><span class="roxo">Pacote</span><span class="amarelo">Banco de horas</span></div>
     </div>`;
