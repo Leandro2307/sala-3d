@@ -44,9 +44,11 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     const protegidas = [c.geral, ...Object.entries(c.contas).filter(([k]) => k !== sai).map(([, v]) => v?.data)].filter(Boolean);
     const salvar = sSai ? { conta: sai, data: sSai.data, protegidas } : null;
     let carregar = null;
-    if (sEntra) carregar = { conta: entra, data: sEntra.data || c.geral, geral: !sEntra.data };
+    // quem chega do combo sem save começa um jogo novo (pedido do dono em 2026-12-06); no fim da vez dele o
+    // salvar vai num "Compartimento vazio" e esse vira o save dele
+    if (sEntra) carregar = sEntra.data ? { conta: entra, data: sEntra.data, geral: false } : { conta: entra, data: null, novo: true };
     else if (salvar) carregar = { conta: null, data: c.geral, geral: true };
-    if (carregar && !carregar.data) carregar = null; // sem o save geral marcado no painel
+    if (carregar && !carregar.data && !carregar.novo) carregar = null; // sem o save geral marcado no painel
     if (!salvar && !carregar) return null;
     return { id: crypto.randomBytes(6).toString('hex'), sai, entra, salvar, carregar, criado: Date.now() };
   }
@@ -114,10 +116,11 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     }
     r.fila.shift();
     r.trabalho = { ...p, enviado: Date.now() };
-    historico(room, { conta: p.sai || p.entra, acao: `começou: ${[p.salvar ? `salvar ${p.sai}` : '', p.carregar ? `carregar ${p.carregar.geral ? 'o geral' : p.entra}` : ''].filter(Boolean).join(' e ')}` });
+    const oQue = (q) => (q.novo ? `jogo novo para ${p.entra}` : `carregar ${q.geral ? 'o geral' : p.entra}`);
+    historico(room, { conta: p.sai || p.entra, acao: `começou: ${[p.salvar ? `salvar ${p.sai}` : '', p.carregar ? oQue(p.carregar) : ''].filter(Boolean).join(' e ')}` });
     hs[0].emit('saves-trabalho', { id: p.id, sai: p.sai, entra: p.entra, salvar: p.salvar, carregar: p.carregar, teste: !!p.teste });
-    console.log(`[saves] ${room.id}: trabalho ${p.id} — salvar ${p.salvar ? `${p.sai} (${p.salvar.data || 'espaço vazio'})` : 'nada'}, carregar ${p.carregar ? `${p.carregar.geral ? 'o geral' : p.entra} (${p.carregar.data})` : 'nada'}`);
-    if (p.carregar && p.entra) aviso(io, room, p.entra, p.carregar.geral ? 'Preparando o PS5 para você (uns 40 s)…' : 'Carregando o seu save do GTA 6 (uns 40 s). O controle volta sozinho.');
+    console.log(`[saves] ${room.id}: trabalho ${p.id} — salvar ${p.salvar ? `${p.sai} (${p.salvar.data || 'espaço vazio'})` : 'nada'}, carregar ${p.carregar ? (p.carregar.novo ? `jogo novo (${p.entra})` : `${p.carregar.geral ? 'o geral' : p.entra} (${p.carregar.data})`) : 'nada'}`);
+    if (p.carregar && p.entra && !p.teste) aviso(io, room, p.entra, p.carregar.novo ? 'Começando o seu jogo do GTA 6 do zero (uns 40 s). No fim da sua vez ele é salvo só para você.' : p.carregar.geral ? 'Preparando o PS5 para você (uns 40 s)…' : 'Carregando o seu save do GTA 6 (uns 40 s). O controle volta sozinho.');
   }
 
   // o PC da casa terminou: { id, salvo: { data, nome } | null, carregado: { data } | null, erros: [] }
@@ -150,10 +153,15 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     }
     if (t.carregar) {
       const ok = !!msg.carregado;
-      historico(room, { conta: t.entra, acao: t.carregar.geral ? 'carregou o geral' : 'carregou', para: t.carregar.data, erro: ok ? undefined : erros.find((e) => /carregar/.test(e)) || 'não carregou' });
-      if (t.entra) aviso(io, room, t.entra, ok ? (t.carregar.geral ? 'PS5 pronto. Bom jogo!' : `Seu save do GTA 6 (${t.carregar.data}) foi carregado. Bom jogo!`) : 'Não deu para carregar o seu save sozinho. O dono foi avisado.', ok ? 'success' : 'error');
+      if (t.carregar.novo) {
+        historico(room, { conta: t.entra, acao: 'começou jogo novo', erro: ok ? undefined : erros.find((e) => /novo/.test(e)) || 'não começou o jogo novo' });
+        if (t.entra) aviso(io, room, t.entra, ok ? 'Seu jogo novo do GTA 6 começou. Bom jogo!' : 'Não deu para começar o jogo novo sozinho. O dono foi avisado.', ok ? 'success' : 'error');
+      } else {
+        historico(room, { conta: t.entra, acao: t.carregar.geral ? 'carregou o geral' : 'carregou', para: t.carregar.data, erro: ok ? undefined : erros.find((e) => /carregar/.test(e)) || 'não carregou' });
+        if (t.entra) aviso(io, room, t.entra, ok ? (t.carregar.geral ? 'PS5 pronto. Bom jogo!' : `Seu save do GTA 6 (${t.carregar.data}) foi carregado. Bom jogo!`) : 'Não deu para carregar o seu save sozinho. O dono foi avisado.', ok ? 'success' : 'error');
+      }
     }
-    console.log(`[saves] ${room.id}: trabalho ${t.id} feito — salvo ${salvo?.data || '-'}, carregado ${msg.carregado?.data || '-'}${erros.length ? `, erros: ${erros.join('; ')}` : ''}`);
+    console.log(`[saves] ${room.id}: trabalho ${t.id} feito — salvo ${salvo?.data || '-'}, carregado ${msg.carregado?.novo ? 'jogo novo' : msg.carregado?.data || '-'}${erros.length ? `, erros: ${erros.join('; ')}` : ''}`);
     try { await guardarSala(room); } catch (err) { console.warn('[saves] guardando', err.code || err.message); }
     await andar(io, room);
   }
@@ -184,7 +192,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
       ligado: c.ligado, geral: c.geral, combo: c.combo,
       contas: Object.entries(c.contas).map(([conta, v]) => ({ conta, data: v?.data || null, nome: v?.nome || null, em: v?.em || null })).sort((a, b) => a.conta.localeCompare(b.conta)),
       historico: c.historico.slice(0, 15),
-      andando: r.trabalho ? { sai: r.trabalho.sai, entra: r.trabalho.entra, desde: r.trabalho.enviado, passo: r.trabalho.passo || 'esperando o PC da casa' } : null,
+      andando: r.trabalho ? { sai: r.trabalho.sai, entra: r.trabalho.entra, novo: !!r.trabalho.carregar?.novo, desde: r.trabalho.enviado, passo: r.trabalho.passo || 'esperando o PC da casa' } : null,
       naFila: r.fila.length,
       ultimo: r.ultimo || null,
     };
@@ -213,7 +221,7 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
     return { ok: true };
   }
 
-  // o dono manda já: { acao: 'carregar', data }, { acao: 'salvar', conta } ou { acao: 'trocar', conta, teste }
+  // o dono manda já: { acao: 'carregar', data }, { acao: 'salvar', conta }, { acao: 'novo', conta? } ou { acao: 'trocar', conta, teste }
   // (trocar = o fim da vez de quem tem save sem ninguém depois: salva e carrega o geral num trabalho só;
   // teste = só acha as linhas nas duas listas, sem salvar nem carregar)
   function rodarJa(room, msg) {
@@ -230,6 +238,12 @@ function criarSavesLan({ lan, vezLan, idsDaConta, guardarSala, webhookLan }) {
       const data = msg.data || c.geral;
       if (!DATA_RE.test(data || '')) return { ok: false, erro: 'Qual save? Marque o geral primeiro.' };
       rt(room).fila.push({ id: crypto.randomBytes(6).toString('hex'), sai: null, entra: null, salvar: null, carregar: { conta: null, data, geral: data === c.geral }, criado: Date.now() });
+      return { ok: true };
+    }
+    // { acao: 'novo', conta?, teste? }: começa um jogo novo (teste = só chega a "Iniciar um novo jogo", sem o ✕)
+    if (msg.acao === 'novo') {
+      const conta = typeof msg.conta === 'string' && msg.conta.trim() ? msg.conta.trim().slice(0, 40) : null;
+      rt(room).fila.push({ id: crypto.randomBytes(6).toString('hex'), sai: null, entra: conta, salvar: null, carregar: { conta, data: null, novo: true }, teste: !!msg.teste, criado: Date.now() });
       return { ok: true };
     }
     if (msg.acao === 'salvar' && typeof msg.conta === 'string') {

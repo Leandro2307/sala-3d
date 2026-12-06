@@ -1383,7 +1383,7 @@ export class LanAdmin {
     // a troca andando agora (ou esperando o PC da casa) aparece dentro do cartão de cima
     const andando = v.andando ? `<div class="lanadm-sav-vivo">
         <span class="lanadm-sav-giro">${icon('sync', 16)}</span>
-        <span class="lanadm-nome"><b>Trocando agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? `carregando ${esc(v.andando.entra)}` : ''}${!v.andando.sai && !v.andando.entra ? 'carregando o geral' : ''}</b><small>${esc(v.andando.passo)}</small></span>
+        <span class="lanadm-nome"><b>Trocando agora: ${v.andando.sai ? `salvando ${esc(v.andando.sai)}` : ''}${v.andando.sai && v.andando.entra ? ' e ' : ''}${v.andando.entra ? (v.andando.novo ? `jogo novo para ${esc(v.andando.entra)}` : `carregando ${esc(v.andando.entra)}`) : ''}${!v.andando.sai && !v.andando.entra ? (v.andando.novo ? 'jogo novo' : 'carregando o geral') : ''}</b><small>${esc(v.andando.passo)}</small></span>
         <button type="button" class="secondary small perigo" data-acao="sav-parar">Parar a troca</button>
       </div>` : v.naFila ? `<div class="lanadm-sav-vivo"><span class="lanadm-sav-giro">${icon('relogio', 16)}</span><span class="lanadm-nome"><b>${v.naFila} troca${v.naFila > 1 ? 's' : ''} esperando o PC da casa</b></span></div>` : '';
     return `<div class="lanadm-bloco lanadm-sav-topo${v.ligado ? ' ligado' : ''}">
@@ -1395,8 +1395,8 @@ export class LanAdmin {
         </div>
         <ol class="lanadm-sav-passos">
           <li><b>1</b><span>Acabou a vez: o PC da casa <b>salva o jogo</b> de quem sai por cima do save dele (em missão, abandona antes)</span></li>
-          <li><b>2</b><span>Carrega o <b>save de quem chega</b></span></li>
-          <li><b>3</b><span>Sem save ou sem ninguém no próximo horário: carrega o <b>save geral</b></span></li>
+          <li><b>2</b><span>Carrega o <b>save de quem chega</b>; cliente novo do combo (ainda sem save) começa um <b>jogo novo</b>, salvo no fim num compartimento vazio</span></li>
+          <li><b>3</b><span>Sem ninguém do combo no próximo horário: carrega o <b>save geral</b></span></li>
         </ol>
         <small class="lanadm-dica">O controle fica parado uns 40 s a 1 min durante a troca. Precisa do PS5 direto no ar neste PC.</small>
         ${andando}

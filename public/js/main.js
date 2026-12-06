@@ -3429,7 +3429,7 @@ setInterval(() => { if (ps5Nativo.noAr && !savesPs5.leitor && !savesPs5.abrindoL
 async function trabalhoDeSaves(m) {
   if (!m?.id) return;
   if (!ps5Nativo.noAr) return socket.emit('saves-feito', { id: m.id, erros: ['o PS5 direto não está no ar neste PC'] });
-  const quem = [m.salvar ? `salvar ${m.sai}` : '', m.carregar ? `carregar ${m.carregar.geral ? 'o geral' : m.entra}` : ''].filter(Boolean).join(' e ');
+  const quem = [m.salvar ? `salvar ${m.sai}` : '', m.carregar ? (m.carregar.novo ? `jogo novo${m.entra ? ` para ${m.entra}` : ''}` : `carregar ${m.carregar.geral ? 'o geral' : m.entra}`) : ''].filter(Boolean).join(' e ');
   toast(`Saves do GTA 6: ${quem}. O controle de quem joga fica parado até acabar.`, 'info', 6000);
   trabalhoSaves = m.id;
   let res;

@@ -175,6 +175,7 @@ export class SavesPs5 {
     let tela = 'jogo';
     if (/sobrescrever jogo/.test(tudo)) tela = 'pergunta-sobrescrever'; // a lista também diz "Sobrescrever" (no rodapé)
     else if (/carregar jogo\s*\?/.test(tudo)) tela = 'pergunta-carregar';
+    else if (/novo jogo[^\n]*\?/.test(tudo) && !/carregar um jogo/.test(tudo)) tela = 'pergunta-novo';
     else if (/abandonar/.test(tudo) && /\?/.test(tudo) && !/reiniciar checkpoint/.test(tudo)) tela = 'pergunta-abandonar';
     else if (/salvar/.test(topo) && !/carregar um jogo/.test(tudo)) tela = 'lista-salvar';
     else if (/carregar/.test(topo) && !/carregar um jogo/.test(tudo)) tela = 'lista-carregar';
@@ -321,8 +322,9 @@ export class SavesPs5 {
       if (await this.estrela()) { if (++estrelas >= 2) return true; } else estrelas = 0;
       if (i % 5 === 0) {
         const { tela } = await this.qualTela();
-        if (tela === 'pergunta-carregar') { await this.tocar(BIT_X, 2000); continue; }
+        if (tela === 'pergunta-carregar' || tela === 'pergunta-novo') { await this.tocar(BIT_X, 2000); continue; }
         if (tela.startsWith('lista') && ++naLista >= 2) throw new Error('a lista continua na tela: não carregou');
+        if (tela === 'menu-jogo' && ++naLista >= 2) throw new Error('o menu Jogo continua na tela');
         jogo = tela === 'jogo' ? jogo + 1 : 0;
         if (jogo >= 3) return true; // sem a estrela (HUD escondido numa cena), mas sem menu também
       }
@@ -517,6 +519,39 @@ export class SavesPs5 {
     return { data };
   }
 
+  // começa um jogo novo (cliente novo do combo, pedido do dono em 2026-12-06). O caminho dele:
+  //   do jogo: Options → ↓ (Jogo) → ✕ → ↑ (do "Salvar jogo" volta ao último, "Iniciar um novo jogo") → ✕ → ✕ (Sim)
+  //   da lista de salvar (logo depois de salvar quem saiu): ○ (menu Jogo, em "Salvar jogo") → ↑ → ✕ → ✕
+  // O ✕ no "novo jogo" só sai depois de a linha marcada dizer "novo jogo" (lida na hora)
+  async novoJogo(teste = false) {
+    const daLista = this.onde === 'lista-salvar';
+    this.onde = null;
+    if (daLista) {
+      this.log('atalho: ○ ↑ ✕ ✕ (jogo novo)');
+      await this.tocar(BIT_O, 900);
+    } else if (!this.telaDaBarra(await this.lerBarra())) {
+      this.log('atalho: Options ↓ ✕ ↑ ✕ ✕ (jogo novo)');
+      await this.tocar(BIT_OPTIONS, 1000);
+      await this.tocar(BIT_BAIXO, 350);
+      await this.tocar(BIT_X, 900);
+    }
+    // conferido pela linha marcada; fora do menu Jogo, o caminho lendo a tela
+    if (this.telaDaBarra(await this.lerBarra()) !== 'menu-jogo' && !(await this.menuJogoPelaBarra())) await this.irAoMenuJogo();
+    if (!/novo/.test(sem((await this.lerBarra())?.t))) await this.tocar(BIT_CIMA, 450);
+    if (teste) {
+      const b = await this.lerBarra();
+      if (!/novo/.test(sem(b?.t))) throw new Error(`esperava "Iniciar um novo jogo" marcado e li "${b?.t || 'nada'}"`);
+      this.log('teste: "Iniciar um novo jogo" marcado (não apertei o ✕)');
+      return { novo: true, teste: true };
+    }
+    await this.escolherNoMenuJogo('novo'); // lê a linha: só dá o ✕ em "novo jogo"
+    this.log('jogo novo: confirmando');
+    await this.tocar(BIT_X, 1500); // a pergunta (se demorar, a espera do jogo ainda a confirma)
+    await this.esperarJogo();
+    this.log('jogo novo começou');
+    return { novo: true };
+  }
+
   // do menu Jogo volta à pausa e olha o lado direito: em missão fica na pausa (true, para abandonar); fora dela
   // volta ao menu Jogo (false)
   async emMissao() {
@@ -568,11 +603,13 @@ export class SavesPs5 {
       }
       // carrega mesmo se o salvar falhou: quem chega joga o jogo dele (e no fim não grava a história dos
       // outros no save dele); o progresso de quem saiu desde o último save é o que se perde
-      if (pedido.carregar?.data) {
+      // cliente novo do combo: jogo novo no lugar de carregar
+      const novo = !!pedido.carregar?.novo;
+      if (pedido.carregar?.data || novo) {
         for (let tentativa = 1; tentativa <= 2 && !res.carregado && !this.parar; tentativa++) {
-          try { res.carregado = await this.carregar(pedido.carregar, teste); } catch (err) {
-            this.log(`carregar falhou (${tentativa}ª): ${err.message}`);
-            if (tentativa === 2) res.erros.push(`carregar: ${err.message}`);
+          try { res.carregado = novo ? await this.novoJogo(teste) : await this.carregar(pedido.carregar, teste); } catch (err) {
+            this.log(`${novo ? 'jogo novo' : 'carregar'} falhou (${tentativa}ª): ${err.message}`);
+            if (tentativa === 2) res.erros.push(`${novo ? 'jogo novo' : 'carregar'}: ${err.message}`);
           }
         }
       }
