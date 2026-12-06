@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste do PS4</title>
+<style>
+  body { margin: 0; background: #14101c; color: #f3eefa; font: 22px/1.4 Arial, sans-serif; }
+  .tudo { padding: 24px 40px; }
+  h1 { margin: 0 0 6px; font-size: 34px; color: #ff4fa3; }
+  .aviso { color: #ffb86b; margin: 0 0 18px; }
+  .linha { display: table; width: 100%; border-bottom: 1px solid #2e2540; }
+  .linha span { display: table-cell; padding: 6px 0; vertical-align: top; }
+  .linha span.nome { width: 42%; color: #b9aecb; }
+  .sim { color: #5cf08a; } .nao { color: #ff6b6b; } .talvez { color: #ffd45c; }
+  #teclas { margin-top: 18px; padding: 16px; background: #221a30; border-radius: 10px; min-height: 60px; }
+  #estado { margin-top: 18px; font-size: 26px; }
+  .lado { float: right; width: 40%; margin-left: 24px; }
+  video, canvas { width: 100%; background: #000; display: block; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<div class="tudo">
+  <div class="lado">
+    <video id="video" muted playsinline></video>
+    <canvas id="tela" width="640" height="360"></canvas>
+  </div>
+  <h1>Teste do navegador do PS4</h1>
+  <p class="aviso">Deixe esta página aberta. Quando aparecer "aperte os botões", aperte cada botão do controle (X, O, quadrado, triângulo, L1, R1, L2, R2, setas, Options, analógicos).</p>
+  <div id="lista"></div>
+  <div id="teclas">Botões: ainda nada</div>
+  <div id="estado">Testando...</div>
+</div>
+<script>
+// Teste do que o navegador do PS4 aceita (pedido do usuário, 2026-12-06). ES5 puro de propósito:
+// o WebKit do PS4 é antigo. O resultado vai para /ps4/resultado e aparece em /ps4/resultados.
+(function () {
+  var R = { quando: new Date().toISOString(), ua: navigator.userAgent, tela: screen.width + 'x' + screen.height, janela: window.innerWidth + 'x' + window.innerHeight, dpr: window.devicePixelRatio || 1, teclas: [], gamepad: [] };
+  var lista = document.getElementById('lista');
+  var estado = document.getElementById('estado');
+
+  function mostrar(nome, valor, cor) {
+    var d = document.createElement('div');
+    d.className = 'linha';
+    d.innerHTML = '<span class="nome"></span><span class="' + (cor || '') + '"></span>';
+    d.childNodes[0].appendChild(document.createTextNode(nome));
+    d.childNodes[1].appendChild(document.createTextNode(String(valor)));
+    lista.appendChild(d);
+  }
+  function simNao(nome, chave, v) { R[chave] = !!v; mostrar(nome, v ? 'sim' : 'não', v ? 'sim' : 'nao'); }
+  function agora() { return window.performance && performance.now ? performance.now() : Date.now(); }
+  function tenta(f) { try { return f(); } catch (e) { return false; } }
+
+  function enviar(fim) {
+    R.fim = !!fim;
+    try {
+      var x = new XMLHttpRequest();
+      x.open('POST', '/ps4/resultado', true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.onload = function () { if (fim) estado.innerHTML = '<span class="sim">Pronto! Resultado enviado. Pode fechar.</span>'; };
+      x.onerror = function () { estado.innerHTML = '<span class="nao">Não consegui enviar o resultado. Tire uma foto desta tela.</span>'; };
+      x.send(JSON.stringify(R));
+    } catch (e) { estado.textContent = 'Erro ao enviar: ' + e.message; }
+  }
+
+  // 1. o básico
+  mostrar('Navegador', R.ua);
+  mostrar('Tela / janela', R.tela + ' / ' + R.janela + ' (x' + R.dpr + ')');
+  simNao('WebRTC (vídeo direto)', 'webrtc', window.RTCPeerConnection || window.webkitRTCPeerConnection);
+  simNao('WebSocket', 'websocket', window.WebSocket);
+  simNao('MediaSource (vídeo por pedaços)', 'mse', window.MediaSource || window.WebKitMediaSource);
+  simNao('ManagedMediaSource', 'mms', window.ManagedMediaSource);
+  simNao('WebAssembly', 'wasm', window.WebAssembly);
+  simNao('Web Worker', 'worker', window.Worker);
+  simNao('fetch', 'fetch', window.fetch);
+  simNao('Promise', 'promise', window.Promise);
+  simNao('JavaScript novo (=>, let)', 'es6', tenta(function () { return new Function('let a = (b) => b + 1; return a(1) === 2;')(); }));
+  simNao('async/await', 'async', tenta(function () { new Function('return (async function () { await 1; })'); return true; }));
+  simNao('Módulos (type=module)', 'modulos', 'noModule' in document.createElement('script'));
+  simNao('Gamepad API', 'gamepadApi', navigator.getGamepads || navigator.webkitGetGamepads);
+  simNao('Tela cheia', 'telaCheia', document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+  simNao('WebGL', 'webgl', tenta(function () { var c = document.createElement('canvas'); return c.getContext('webgl') || c.getContext('experimental-webgl'); }));
+  simNao('createImageBitmap', 'imageBitmap', window.createImageBitmap);
+  simNao('Áudio (AudioContext)', 'audio', window.AudioContext || window.webkitAudioContext);
+
+  // 2. formatos de vídeo
+  var v = document.getElementById('video');
+  var tipos = {
+    'mp4 H.264': 'video/mp4; codecs="avc1.42E01F"',
+    'mp4 H.264 alto': 'video/mp4; codecs="avc1.640028"',
+    'mp4 H.265': 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+    'webm VP8': 'video/webm; codecs="vp8"',
+    'webm VP9': 'video/webm; codecs="vp9"',
+    'HLS (m3u8)': 'application/vnd.apple.mpegurl',
+    'MPEG-TS': 'video/mp2t'
+  };
+  R.video = {}; R.mseTipos = {};
+  var MS = window.MediaSource || window.WebKitMediaSource;
+  var k;
+  for (k in tipos) {
+    var pode = v.canPlayType ? v.canPlayType(tipos[k]) : '';
+    var mse = MS && MS.isTypeSupported ? MS.isTypeSupported(tipos[k]) : false;
+    R.video[k] = pode; R.mseTipos[k] = mse;
+    mostrar('Vídeo ' + k, (pode || 'não') + ' / MSE: ' + (mse ? 'sim' : 'não'), pode || mse ? 'sim' : 'nao');
+  }
+
+  // 3. testes que levam tempo, um depois do outro
+  var passos = [testeRtt, testeWebSocket, testeJpeg, testeVideo, testeMse];
+  function proximo() {
+    var p = passos.shift();
+    if (p) { estado.textContent = 'Testando...'; setTimeout(function () { p(proximo); }, 50); return; }
+    enviar(false);
+    testeBotoes();
+  }
+
+  // tempo de ida e volta até o servidor (5 pedidos)
+  function testeRtt(fim) {
+    var tempos = [], n = 0;
+    function um() {
+      var t = agora(), x = new XMLHttpRequest();
+      x.open('GET', '/ps4/ping?' + Math.random(), true);
+      x.onload = x.onerror = function () {
+        tempos.push(Math.round(agora() - t));
+        if (++n < 5) um();
+        else { tempos.sort(function (a, b) { return a - b; }); R.rttMs = tempos[2]; mostrar('Ida e volta ao servidor', tempos[2] + ' ms', tempos[2] < 80 ? 'sim' : 'talvez'); fim(); }
+      };
+      x.send();
+    }
+    um();
+  }
+
+  // abre um WebSocket de verdade no mesmo servidor da sala (socket.io por baixo) e espera a 1ª mensagem
+  function testeWebSocket(fim) {
+    if (!window.WebSocket) { R.wsAbriu = false; return fim(); }
+    var t = agora(), acabou = false;
+    function terminar(ok, msg) {
+      if (acabou) return; acabou = true;
+      R.wsAbriu = ok; R.wsMs = Math.round(agora() - t); R.wsErro = msg || '';
+      mostrar('WebSocket abriu', ok ? 'sim, em ' + R.wsMs + ' ms' : 'não (' + msg + ')', ok ? 'sim' : 'nao');
+      try { ws.close(); } catch (e) { /* já fechou */ }
+      fim();
+    }
+    var ws;
+    try {
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/socket.io/?EIO=4&transport=websocket');
+      ws.binaryType = 'arraybuffer';
+      R.wsBinario = ws.binaryType === 'arraybuffer';
+      ws.onmessage = function () { terminar(true); };
+      ws.onerror = function () { terminar(false, 'erro'); };
+      ws.onclose = function () { terminar(false, 'fechou'); };
+    } catch (e) { return terminar(false, e.message); }
+    setTimeout(function () { terminar(false, 'demorou'); }, 6000);
+  }
+
+  // quantas imagens JPEG de 1280x720 por segundo ele abre e desenha (o caminho "imagem a imagem")
+  function testeJpeg(fim) {
+    var tela = document.getElementById('tela'), ctx = tela.getContext('2d');
+    var g = document.createElement('canvas'); g.width = 1280; g.height = 720;
+    var gc = g.getContext('2d');
+    for (var i = 0; i < 40; i++) { gc.fillStyle = 'hsl(' + (i * 37 % 360) + ',70%,50%)'; gc.fillRect(Math.random() * 1200, Math.random() * 660, 80 + Math.random() * 300, 60 + Math.random() * 200); }
+    gc.fillStyle = '#fff'; gc.font = '60px Arial'; gc.fillText('PS4 teste JPEG', 380, 380);
+    var url;
+    try { url = g.toDataURL('image/jpeg', 0.7); } catch (e) { url = ''; }
+    if (!url || url.indexOf('data:image/jpeg') !== 0) { R.jpegQps = 0; mostrar('Imagens JPEG por segundo', 'não deu para gerar', 'nao'); return fim(); }
+    // dataURL -> Blob, para testar também o caminho por Blob (o que viria do WebSocket)
+    var bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length);
+    for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+    var blob = tenta(function () { return new Blob([bytes], { type: 'image/jpeg' }); });
+    R.blob = !!blob;
+    var usarBlob = !!(blob && window.URL && URL.createObjectURL);
+    var feitas = 0, inicio = agora();
+    function uma() {
+      if (agora() - inicio > 3000) {
+        R.jpegQps = Math.round(feitas / ((agora() - inicio) / 1000));
+        R.jpegKb = Math.round(bytes.length / 1024);
+        mostrar('Imagens JPEG 1280x720 por segundo', R.jpegQps + ' (' + R.jpegKb + ' KB cada, ' + (usarBlob ? 'Blob' : 'dataURL') + ')', R.jpegQps >= 30 ? 'sim' : R.jpegQps >= 15 ? 'talvez' : 'nao');
+        return fim();
+      }
+      var img = new Image(), u = usarBlob ? URL.createObjectURL(blob) : url;
+      img.onload = function () { ctx.drawImage(img, 0, 0, 640, 360); if (usarBlob) URL.revokeObjectURL(u); feitas++; uma(); };
+      img.onerror = function () { R.jpegErro = true; feitas = 0; inicio = 0; uma(); };
+      img.src = u;
+    }
+    uma();
+  }
+
+  // toca um mp4 H.264 720p normal
+  function testeVideo(fim) {
+    var acabou = false, t = agora();
+    function terminar(ok, msg) {
+      if (acabou) return; acabou = true;
+      R.mp4Toca = ok; R.mp4Msg = msg;
+      mostrar('Tocar mp4 H.264 720p', ok ? 'sim (' + msg + ')' : 'não (' + msg + ')', ok ? 'sim' : 'nao');
+      v.pause(); v.removeAttribute('src'); try { v.load(); } catch (e) { /* nada */ }
+      fim();
+    }
+    v.onerror = function () { terminar(false, 'erro ' + (v.error ? v.error.code : '?')); };
+    v.ontimeupdate = function () { if (v.currentTime > 1) terminar(true, v.videoWidth + 'x' + v.videoHeight + ', começou em ' + Math.round(agora() - t) + ' ms'); };
+    v.src = '/ps4/teste.mp4';
+    var p = tenta(function () { return v.play(); });
+    if (p && p.catch) p.catch(function (e) { terminar(false, 'play: ' + (e && e.name)); });
+    setTimeout(function () { terminar(false, 'não andou em 8 s'); }, 8000);
+  }
+
+  // o mesmo mp4 entregue em pedaços pelo MediaSource (o caminho do vídeo ao vivo sem WebRTC)
+  function testeMse(fim) {
+    var MSx = window.MediaSource || window.WebKitMediaSource;
+    if (!MSx) { R.mseToca = false; mostrar('Vídeo por pedaços (MSE)', 'não tem', 'nao'); return fim(); }
+    var acabou = false, t = agora();
+    function terminar(ok, msg) {
+      if (acabou) return; acabou = true;
+      R.mseToca = ok; R.mseMsg = msg;
+      var q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : null;
+      if (q) { R.mseQuadros = q.totalVideoFrames; R.msePerdidos = q.droppedVideoFrames; }
+      mostrar('Vídeo por pedaços (MSE)', (ok ? 'sim (' : 'não (') + msg + (q ? ', ' + q.totalVideoFrames + ' quadros, ' + q.droppedVideoFrames + ' perdidos' : '') + ')', ok ? 'sim' : 'nao');
+      v.pause();
+      fim();
+    }
+    var x = new XMLHttpRequest();
+    x.open('GET', '/ps4/teste.mp4', true);
+    x.responseType = 'arraybuffer';
+    x.onerror = function () { terminar(false, 'não baixou'); };
+    x.onload = function () {
+      var ms = new MSx();
+      ms.addEventListener('sourceopen', function () {
+        try {
+          var sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42E01F"');
+          sb.addEventListener('updateend', function () {
+            try { ms.endOfStream(); } catch (e) { /* já fechado */ }
+            var p = tenta(function () { return v.play(); });
+            if (p && p.catch) p.catch(function (e) { terminar(false, 'play: ' + (e && e.name)); });
+          });
+          sb.appendBuffer(new Uint8Array(x.response));
+        } catch (e) { terminar(false, e.name || e.message); }
+      });
+      v.onerror = function () { terminar(false, 'erro ' + (v.error ? v.error.code : '?')); };
+      v.ontimeupdate = function () { if (v.currentTime > 2) terminar(true, 'começou em ' + Math.round(agora() - t) + ' ms'); };
+      v.src = URL.createObjectURL(ms);
+    };
+    x.send();
+    setTimeout(function () { terminar(false, 'não andou em 10 s'); }, 10000);
+  }
+
+  // 4. botões do controle: teclas que o navegador recebe e, se tiver, a Gamepad API
+  function testeBotoes() {
+    var caixa = document.getElementById('teclas'), vistos = {};
+    estado.innerHTML = '<span class="talvez">Agora aperte os botões do controle (20 segundos)...</span>';
+    function anota(txt) {
+      if (vistos[txt]) return; vistos[txt] = 1;
+      R.teclas.push(txt);
+      caixa.textContent = 'Botões: ' + R.teclas.join('  |  ');
+    }
+    function tecla(e) { anota(e.type.replace('key', '') + ' ' + (e.key || '') + '/' + (e.code || '') + '/' + e.keyCode); }
+    document.addEventListener('keydown', tecla, true);
+    document.addEventListener('keyup', tecla, true);
+    window.addEventListener('gamepadconnected', function (e) { anota('gamepad conectado: ' + e.gamepad.id); });
+    var olhar = setInterval(function () {
+      var gp = navigator.getGamepads ? navigator.getGamepads() : navigator.webkitGetGamepads ? navigator.webkitGetGamepads() : [];
+      for (var i = 0; gp && i < gp.length; i++) {
+        var g = gp[i];
+        if (!g) continue;
+        if (R.gamepad.indexOf(g.id) < 0) R.gamepad.push(g.id);
+        for (var b = 0; b < g.buttons.length; b++) if (g.buttons[b] && (g.buttons[b].pressed || g.buttons[b] === 1)) anota('gamepad botão ' + b);
+        for (var a = 0; a < g.axes.length; a++) if (Math.abs(g.axes[a]) > 0.5) anota('gamepad eixo ' + a);
+      }
+    }, 50);
+    setTimeout(function () {
+      clearInterval(olhar);
+      document.removeEventListener('keydown', tecla, true);
+      document.removeEventListener('keyup', tecla, true);
+      estado.textContent = 'Enviando...';
+      enviar(true);
+    }, 20000);
+  }
+
+  window.onerror = function (msg) { R.erros = (R.erros || []).concat(String(msg)); };
+  proximo();
+})();
+</script>
+</body>
+</html>

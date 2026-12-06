@@ -287,8 +287,32 @@ app.get('/painel', (_req, res) => {
   res.set('Cache-Control', 'no-cache');
   res.type('html').send(paginaLeve('painel.html', '/js/painel.js'));
 });
+// Teste do navegador do PS4 (public/ps4/, pedido de 2026-12-06): o PS4 não roda a sala nem a /tv (sem WebRTC);
+// a página mede o que ele aceita e manda para cá. Os últimos resultados ficam na memória, em /ps4/resultados.
+const resultadosPs4 = [];
+app.get('/ps4', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'public', 'ps4', 'index.html'));
+});
+app.get('/ps4/ping', (_req, res) => res.set('Cache-Control', 'no-store').type('text').send('ok'));
+app.post('/ps4/resultado', express.json({ limit: '64kb' }), (req, res) => {
+  const r = req.body && typeof req.body === 'object' ? req.body : {};
+  // a mesma visita manda duas vezes (antes e depois dos botões): a segunda troca a primeira
+  const i = resultadosPs4.findIndex((x) => x.quando === r.quando && x.ua === r.ua);
+  if (i >= 0) resultadosPs4.splice(i, 1);
+  resultadosPs4.unshift(r);
+  resultadosPs4.length = Math.min(resultadosPs4.length, 30);
+  // no Render a memória some a cada deploy: o resultado inteiro fica também no log
+  console.log('[ps4] resultado', r.fim ? '(final)' : '(parcial)', JSON.stringify(r).slice(0, 8000));
+  res.json({ ok: true });
+});
+app.get('/ps4/resultados', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(resultadosPs4);
+});
 app.get(['/', '/index.html'], (req, res) => {
   res.set('Cache-Control', 'no-cache');
+  if (/playstation/i.test(req.headers['user-agent'] || '') && req.query.tv !== '1') return res.redirect('/ps4');
   if (ehTV(req)) return mandarTV(res);
   if (!new RegExp(`(?:^|;\\s*)sala3d-limpo=${LIMPEZA}(?:;|$)`).test(req.headers.cookie || '')) {
     res.set('Clear-Site-Data', '"cache"');
